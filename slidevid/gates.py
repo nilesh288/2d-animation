@@ -66,6 +66,8 @@ def check_stage_2(project_dir):
         "without any visual change", "without a real visual change",
         "empty/box-only opening", "empty container",
         "hook pacing gate", "hybrid diagram gate",
+        "top-right header badge", "baked-in branding/subscribe",
+        "subscribe for more", "1.0x scale", "highlights comment line",
     )
     issues = [f"ERROR: {e}" for e in errs]
     for w in warns:

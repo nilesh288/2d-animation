@@ -27,12 +27,28 @@ def load_words(path):
     with open(path) as f:
         d = json.load(f)
     if isinstance(d, dict):
-        if "words" in d:
+        if d.get("words"):
             d = d["words"]
+        elif d.get("chunks"):
+            # Expand Kokoro chunk timestamps cleanly if only chunk spans are present
+            exp = []
+            for ch in d["chunks"]:
+                rws = str(ch.get("text", "")).split()
+                t0, t1 = float(ch["start"]), float(ch["end"])
+                if not rws or t1 <= t0:
+                    continue
+                wts = [max(2.0, len(re.sub(r"[^a-zA-Z0-9']", "", w)) + 1.5) for w in rws]
+                tot = sum(wts) or 1.0
+                cur = t0
+                for w, wt in zip(rws, wts):
+                    wd = (t1 - t0) * (wt / tot)
+                    exp.append({"word": w, "start": cur, "end": cur + wd})
+                    cur += wd
+            d = exp
         elif "segments" in d:
             d = [w for s in d["segments"] for w in s.get("words", [])]
         else:
-            raise ValueError("words.json: expected a list, or an object with 'words' or 'segments'")
+            raise ValueError("words.json: expected a list, or an object with 'words', 'chunks', or 'segments'")
     out = []
     for w in d:
         txt = w.get("word", w.get("text", ""))
@@ -208,7 +224,7 @@ def build_timeline(spec, words=None, audio=None, wpm=150.0, source="estimate", t
         total = adur or (words[-1]["end"] + 1.0 if words else 1.0)
     times = map_script_to_times(script, words) if script else []
     speech_end = times[-1][1] if times else 0.0
-    total = max(total, speech_end + 0.4) if audio else speech_end + tail
+    total = max(total, speech_end) + max(1.5, float(tail))
     tl_scenes = []
     beats_flat = []
     for (si, bi, first, n) in flat:
@@ -221,8 +237,27 @@ def build_timeline(spec, words=None, audio=None, wpm=150.0, source="estimate", t
         ai, prob = resolve_anchor(sc, b, toks, step_n)
         if prob:
             problems.append(f"scene {sc.get('id')} beat {bi}: {prob}")
-        beats_flat.append({"si": si, "bi": bi, "start": times[first][0], "anchor": times[first + ai][0],
-                           "tokens": n, "last_end": times[first + n - 1][1]})
+        sb_times = []
+        b_start, b_end = times[first][0], times[first + n - 1][1]
+        for sb in (b.get("sub_beats") or []):
+            aw_sb = sb.get("anchor_word")
+            t_sb = None
+            if aw_sb:
+                want_sb = tokenize(aw_sb)
+                if want_sb:
+                    nth_sb = int(sb.get("anchor_nth", 1))
+                    hits_sb = [k for k, tk_s in enumerate(toks) if tk_s == want_sb[0]]
+                    if not hits_sb:
+                        hits_sb = [k for k, tk_s in enumerate(toks) if tk_s.startswith(want_sb[0][:4]) and len(want_sb[0]) >= 4]
+                    if hits_sb:
+                        k_hit = hits_sb[min(nth_sb, len(hits_sb)) - 1]
+                        t_sb = times[first + k_hit][0]
+            if t_sb is None:
+                frac_sb = max(0.05, min(0.95, float(sb.get("at", 0.5))))
+                t_sb = b_start + (b_end - b_start) * frac_sb
+            sb_times.append(round(t_sb, 3))
+        beats_flat.append({"si": si, "bi": bi, "start": b_start, "anchor": times[first + ai][0],
+                           "tokens": n, "last_end": b_end, "sub_anchors": sb_times})
     # beat end = next beat start
     for i, bt in enumerate(beats_flat):
         bt["end"] = beats_flat[i + 1]["start"] if i + 1 < len(beats_flat) else total
@@ -251,7 +286,8 @@ def build_timeline(spec, words=None, audio=None, wpm=150.0, source="estimate", t
         s0 = starts[si]
         s1 = starts[si + 1] if si + 1 < len(scenes) else total
         tl_scenes.append({"id": sc.get("id"), "start": round(s0, 3), "end": round(s1, 3), "beats": [
-            {"i": bt["bi"], "start": round(bt["start"], 3), "anchor": round(bt["anchor"], 3), "end": round(bt["end"], 3)}
+            {"i": bt["bi"], "start": round(bt["start"], 3), "anchor": round(bt["anchor"], 3), "end": round(bt["end"], 3),
+             **({"sub_anchors": bt["sub_anchors"]} if bt.get("sub_anchors") else {})}
             for bt in by_scene.get(si, [])]})
     tl = {"source": source, "audio": audio, "duration": round(total, 3), "scenes": tl_scenes}
     return tl, problems
@@ -266,6 +302,19 @@ def timed_beats(spec_scene, tl_scene):
         b["start"] = bt["start"] - s0
         b["anchor"] = max(bt["anchor"] - s0, 0.0)
         b["end"] = min(bt["end"] - s0, tl_scene["end"] - s0)
+        if b.get("sub_beats"):
+            sb_ancs = bt.get("sub_anchors") or []
+            sbs = []
+            for k, sb in enumerate(b["sub_beats"]):
+                sc_sb = dict(sb)
+                if k < len(sb_ancs):
+                    sc_sb["anchor"] = max(sb_ancs[k] - s0, b["anchor"] + 0.1)
+                else:
+                    sc_sb["anchor"] = b["start"] + max(0.05, min(0.95, float(sb.get("at", 0.5)))) * max(0.2, b["end"] - b["start"])
+                sc_sb["start"] = sc_sb["anchor"]
+                sc_sb["end"] = b["end"]
+                sbs.append(sc_sb)
+            b["sub_beats"] = sbs
         out.append(b)
     return out
 

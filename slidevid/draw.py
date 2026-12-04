@@ -86,8 +86,37 @@ def color_of(th, name):
     return {
         "fg": th.fg, "muted": th.muted, "accent": th.accent, "hero": th.accent,
         "blue": th.accent2, "accent2": th.accent2, "good": th.good, "warn": th.warn,
+        "danger": (0.88, 0.11, 0.28), "rose": (0.88, 0.11, 0.28), "err": (0.88, 0.11, 0.28),
         "default": th.border, "border": th.border,
     }.get(name or "default", th.border)
+
+
+_PASTEL_FILLS = {
+    "accent": (0.937, 0.965, 1.000),   # sky #EFF6FF
+    "hero":   (0.937, 0.965, 1.000),   # sky #EFF6FF
+    "blue":   (0.937, 0.965, 1.000),   # sky #EFF6FF
+    "accent2":(0.937, 0.965, 1.000),   # sky #EFF6FF
+    "good":   (0.925, 0.992, 0.961),   # mint #ECFDF5
+    "warn":   (1.000, 0.984, 0.922),   # amber #FFFBEB
+    "danger": (1.000, 0.945, 0.949),   # rose #FFF1F2
+    "rose":   (1.000, 0.945, 0.949),   # rose #FFF1F2
+    "err":    (1.000, 0.945, 0.949),   # rose #FFF1F2
+    "default":(0.973, 0.980, 0.988),   # slate #F8FAFC
+    "muted":  (0.973, 0.980, 0.988),   # slate #F8FAFC
+    "slate":  (0.973, 0.980, 0.988),   # slate #F8FAFC
+}
+
+
+def pastel_palette(th, style="default"):
+    """Returns (fill_rgb, border_rgb, accent_rgb) for ByteByteGo flat editorial cards."""
+    st = (style or "default").lower()
+    ac = color_of(th, st if st not in ("default", "slate") else "accent")
+    is_light = (sum(th.bg) / 3.0) > 0.55
+    if not is_light:
+        return mix(th.panel, ac, 0.10), mix(th.border, ac, 0.40), ac
+    fill = _PASTEL_FILLS.get(st, _PASTEL_FILLS["default"])
+    bdr = th.border if st in ("default", "muted", "slate") else mix(th.border, ac, 0.45)
+    return fill, bdr, ac
 
 
 # --------------------------------------------------------------- icons ----
@@ -314,48 +343,111 @@ def poly_at(pts, s):
     return b[0], b[1], math.atan2(b[1] - a[1], b[0] - a[0])
 
 
-def arrowhead(ctx, x, y, ang, size=14):
-    """Sleek minimalist rounded vector chevron arrowhead."""
+def arrowhead(ctx, x, y, ang, size=12):
+    """Crisp solid filled vector arrowhead."""
     ctx.save()
     ctx.translate(x, y)
     ctx.rotate(ang)
-    ctx.set_line_cap(cairo.LINE_CAP_ROUND)
-    ctx.set_line_join(cairo.LINE_JOIN_ROUND)
     ctx.new_path()
-    ctx.move_to(-size * 0.85, -size * 0.48)
-    ctx.line_to(0, 0)
-    ctx.line_to(-size * 0.85, size * 0.48)
-    ctx.set_line_width(max(2.4, size * 0.19))
-    ctx.stroke()
+    ctx.move_to(0, 0)
+    ctx.line_to(-size, -size * 0.44)
+    ctx.line_to(-size * 0.78, 0)
+    ctx.line_to(-size, size * 0.44)
+    ctx.close_path()
+    ctx.fill()
     ctx.restore()
 
 
 # -------------------------------------------------------------- drawers ----
 class V:
     """Per-frame resolved values for one object."""
-    __slots__ = ("alpha", "dx", "dy", "scale", "progress", "dim", "focus", "glow", "scan", "t", "sc")
+    __slots__ = ("alpha", "dx", "dy", "scale", "progress", "dim", "focus", "glow", "scan", "emph_mode", "emph_prog", "t", "sc")
 
-    def __init__(self, alpha, dx, dy, scale, progress, dim, focus, glow, scan=1.0, strength=0.62):
+    def __init__(self, alpha, dx, dy, scale, progress, dim, focus, glow, scan=1.0, emph_mode="", emph_prog=0.0, strength=0.62):
         self.alpha = alpha * (1 - strength * dim)
         self.dx, self.dy, self.scale, self.progress = dx, dy, scale, progress
         self.dim, self.focus, self.glow, self.scan = dim, focus, glow, scan
+        self.emph_mode, self.emph_prog = emph_mode, emph_prog
         self.t, self.sc = 0.0, None
 
 
-def card(ctx, th, x, y, w, h, r):
-    """Card outline path: rounded (flat look) or clipped-corner (hud look)."""
-    if th.look == "hud":
-        c = min(18.0, h * 0.3, w * 0.3)
-        ctx.new_path()
-        ctx.move_to(x, y)
-        ctx.line_to(x + w - c, y)
-        ctx.line_to(x + w, y + c)
-        ctx.line_to(x + w, y + h)
-        ctx.line_to(x + c, y + h)
-        ctx.line_to(x, y + h - c)
-        ctx.close_path()
-    else:
-        rrect(ctx, x, y, w, h, r)
+def draw_emphasis_overlay(ctx, th, x, y, w, h, rad, col, alpha, mode, prog):
+    """Render distinct ByteByteGo emphasis overlays: underline, bracket, ripple, lift, tint/dim_others."""
+    if not mode or prog <= 0.01:
+        return
+    p = clamp(prog)
+    ctx.save()
+    if mode == "underline":
+        uw = max(24.0, w - 44.0) * p
+        ux0 = x + (w - uw) * 0.5
+        uy = y + h - 8.5
+        rrect(ctx, ux0, uy, uw, 3.5, 1.75)
+        setc(ctx, col, 0.94 * alpha)
+        ctx.fill()
+    elif mode == "bracket":
+        arm = min(16.0, w * 0.16, h * 0.24)
+        off = 5.0 + (1.0 - p) * 10.0
+        setc(ctx, col, 0.95 * p * alpha)
+        ctx.set_line_width(2.2)
+        ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+        ctx.set_line_join(cairo.LINE_CAP_ROUND)
+        for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            cx = (x + w + off) if sx > 0 else (x - off)
+            cy = (y + h + off) if sy > 0 else (y - off)
+            ctx.move_to(cx - sx * arm, cy)
+            ctx.line_to(cx, cy)
+            ctx.line_to(cx, cy - sy * arm)
+        ctx.stroke()
+    elif mode == "ripple":
+        for k in (0.0, 0.45):
+            rk = (p + k) % 1.0
+            pad = 4.0 + rk * 16.0
+            al_r = (1.0 - rk) * 0.45 * alpha
+            if al_r > 0.02:
+                rrect(ctx, x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad, rad + pad * 0.5)
+                setc(ctx, col, al_r)
+                ctx.set_line_width(1.6)
+                ctx.stroke()
+    elif mode == "lift":
+        rrect(ctx, x, y + 4.5, w, h, rad)
+        setc(ctx, col, 0.14 * p * alpha)
+        ctx.set_line_width(2.0)
+        ctx.stroke()
+    ctx.restore()
+
+
+def card(ctx, th, x, y, w, h, r=13.0, style=None, alpha=1.0, active=False, shadow=True):
+    """ByteByteGo-style flat editorial card path; if style is passed, renders fill, border & subtle 2px shadow."""
+    def _path():
+        if th.look == "hud":
+            c = min(18.0, h * 0.3, w * 0.3)
+            ctx.new_path()
+            ctx.move_to(x, y)
+            ctx.line_to(x + w - c, y)
+            ctx.line_to(x + w, y + c)
+            ctx.line_to(x + w, y + h)
+            ctx.line_to(x + c, y + h)
+            ctx.line_to(x, y + h - c)
+            ctx.close_path()
+        else:
+            rrect(ctx, x, y, w, h, r)
+
+    if style is None:
+        _path()
+        return
+
+    rad = max(12.0, min(14.0, float(r)))
+    fill_c, bdr_c, ac_c = pastel_palette(th, style)
+    if shadow and th.look != "hud":
+        rrect(ctx, x, y + 2.0, w, h, rad)
+        setc(ctx, (0, 0, 0), 0.06 * alpha)
+        ctx.fill()
+    _path()
+    setc(ctx, fill_c, alpha * (0.84 if th.look == "hud" else 1.0))
+    ctx.fill_preserve()
+    setc(ctx, ac_c if active else bdr_c, alpha)
+    ctx.set_line_width(2.4 if active else 1.5)
+    ctx.stroke()
 
 
 def glow_stroke(ctx, th, color, alpha, width):
@@ -392,11 +484,11 @@ def _glow_rr(ctx, th, x, y, w, h, r, g, a):
             ctx.line_to(cx, cy - sy * L)
         ctx.stroke()
         return
-    for wd, al in ((18, 0.08), (10, 0.14), (4, 0.24)):
-        rrect(ctx, x - wd / 2, y - wd / 2, w + wd, h + wd, r + wd / 2)
-        setc(ctx, th.accent, al * g * a)
-        ctx.set_line_width(wd)
-        ctx.stroke()
+    # Flat editorial focus: crisp accent border without neon blur halos
+    rrect(ctx, x, y, w, h, r)
+    setc(ctx, th.accent, 0.92 * g * a)
+    ctx.set_line_width(2.4)
+    ctx.stroke()
 
 
 def draw_text(ctx, th, o, v):
@@ -423,22 +515,14 @@ def draw_box(ctx, th, o, v):
     style = d.get("style", "default")
     sc = color_of(th, style)
     hero = style in ("hero", "accent")
-    _begin(ctx, o, v, 0.02)
+    _begin(ctx, o, v, 0.0)
     w, h = o.w, o.h
     x, y = -w / 2, -h / 2
     a = v.alpha
-    rad = 14.0
-    if th.look != "hud":
-        rrect(ctx, x - 2, y + 8, w + 4, h, rad + 2); setc(ctx, (0, 0, 0), 0.06 * a); ctx.fill()
-        rrect(ctx, x, y + 3, w, h, rad); setc(ctx, (0, 0, 0), 0.08 * a); ctx.fill()
-    _glow_rr(ctx, th, x, y, w, h, rad, v.glow, a)
-    card(ctx, th, x, y, w, h, rad)
-    setc(ctx, mix(th.panel, th.accent, 0.07) if hero else th.panel, a * (0.82 if th.look == "hud" else 1.0))
-    ctx.fill_preserve()
-    border_col = th.accent if (v.glow > 0.3 or (th.look == "hud" and hero)) else mix(th.border, sc, 0.38 if style != "default" else 0.0)
-    setc(ctx, border_col, a)
-    ctx.set_line_width(2.2 if th.look == "hud" else (2.0 if v.glow > 0.1 else 1.4))
-    ctx.stroke()
+    rad = 13.0
+    card(ctx, th, x, y, w, h, rad, style=style, alpha=a, active=(v.glow > 0.15), shadow=True)
+    if v.emph_mode:
+        draw_emphasis_overlay(ctx, th, x, y, w, h, rad, sc if sc != th.border else th.accent, a, v.emph_mode, v.emph_prog)
     pad = h * 0.16
     left, right = x + pad, x + w - pad
     if d.get("icon"):
@@ -671,67 +755,85 @@ def draw_connector(ctx, th, o, v):
         col = th.good
     elif st_name == "warn":
         col = th.warn
+    elif st_name in ("danger", "rose", "err"):
+        col = color_of(th, st_name)
     else:
-        col = mix(th.muted, th.border, 0.35)
+        col = mix(th.muted, th.border, 0.25)
     part = poly_partial(pts, p)
     ctx.save()
     ctx.set_line_cap(cairo.LINE_CAP_ROUND); ctx.set_line_join(cairo.LINE_JOIN_ROUND)
-    if v.glow > 0.01 or (0.04 < p < 0.96):
-        ctx.move_to(*part[0])
-        for q in part[1:]:
-            ctx.line_to(*q)
-        setc(ctx, col, (0.22 * v.glow + 0.08) * a); ctx.set_line_width(9.0); ctx.stroke()
-    ctx.move_to(*part[0])
-    for q in part[1:]:
-        ctx.line_to(*q)
-    if d.get("dashed"):
-        ctx.set_dash([12, 9])
-    glow_stroke(ctx, th, col, a * 0.88, 2.7 if v.glow < 0.1 else 3.2)
-    ctx.set_dash([])
     arrow = d.get("arrow", "end")
-    setc(ctx, col, a * 0.95)
+    # Shorten drawn stroke tip slightly when arrowhead is visible so stroke cap never pokes past tip
+    stroke_pts = list(part)
+    if p > 0.03 and len(stroke_pts) > 1 and arrow in ("end", "both"):
+        a0, b0 = stroke_pts[-2], stroke_pts[-1]
+        seg_l = math.hypot(b0[0] - a0[0], b0[1] - a0[1])
+        if seg_l > 10.0:
+            ux, uy = (b0[0] - a0[0]) / seg_l, (b0[1] - a0[1]) / seg_l
+            stroke_pts[-1] = (b0[0] - ux * 6.0, b0[1] - uy * 6.0)
+    if len(stroke_pts) > 1:
+        ctx.move_to(*stroke_pts[0])
+        for q in stroke_pts[1:]:
+            ctx.line_to(*q)
+        if d.get("dashed"):
+            ctx.set_dash([10, 8])
+        setc(ctx, col, a * 0.92)
+        ctx.set_line_width(2.4 if v.glow < 0.1 else 2.8)
+        ctx.stroke()
+        ctx.set_dash([])
+    setc(ctx, col, a * 0.98)
     if p > 0.03 and len(part) > 1 and arrow in ("end", "both"):
         a0, b0 = part[-2], part[-1]
-        arrowhead(ctx, b0[0], b0[1], math.atan2(b0[1] - a0[1], b0[0] - a0[0]), 14)
+        arrowhead(ctx, b0[0], b0[1], math.atan2(b0[1] - a0[1], b0[0] - a0[0]), 12)
     if arrow == "both" and p > 0.03:
         a0, b0 = pts[1], pts[0]
-        arrowhead(ctx, b0[0], b0[1], math.atan2(b0[1] - a0[1], b0[0] - a0[0]), 14)
+        arrowhead(ctx, b0[0], b0[1], math.atan2(b0[1] - a0[1], b0[0] - a0[0]), 12)
     if d.get("label") and p > 0.5:
         la = a * clamp((p - 0.5) / 0.5)
-        tot = poly_len(pts)
         mx, my, ang = poly_at(pts, 0.5)
-        is_horiz = abs(math.cos(ang)) > 0.5
-        max_lw = max(110.0, min(360.0, tot * 0.92)) if (is_horiz and tot > 40.0) else 360.0
-        l1, s1, lh1, _ = fit(th.font, d["label"], max_lw, 64, 21 if max_lw < 220.0 else 23, 13, True)
-        wtxt = max(text_width(th.font, s1, True, l) for l in l1) + 22
+        l1, s1, lh1, _ = fit(th.font, d["label"], 340.0, 60, 20, 13, True)
+        wtxt = max(text_width(th.font, s1, True, l) for l in l1) + 24
         hh = len(l1) * lh1 + 10
-        off = -(hh / 2 + 16) if is_horiz else 0
-        ox = 0 if is_horiz else (wtxt / 2 + 14)
-        lx, ly = mx + ox - wtxt / 2, my + off - hh / 2
-        rrect(ctx, lx, ly + 2, wtxt, hh, 10); setc(ctx, (0, 0, 0), 0.05 * la); ctx.fill()
-        rrect(ctx, lx, ly, wtxt, hh, 10); setc(ctx, th.panel, 0.96 * la); ctx.fill_preserve()
-        setc(ctx, mix(th.border, col, 0.35), 0.9 * la); ctx.set_line_width(1.1); ctx.stroke()
-        put_lines(ctx, th, l1, s1, lh1, True, th.fg if st_name == "default" else col, la, mx + ox, my + off)
+        dx_tot = pts[-1][0] - pts[0][0]
+        dy_tot = pts[-1][1] - pts[0][1]
+        if abs(dx_tot) >= abs(dy_tot) * 1.4:
+            # Horizontal arrow: center label cleanly above the line
+            px = max(48.0 + wtxt * 0.5, min(1872.0 - wtxt * 0.5, mx))
+            py = max(126.0 + hh * 0.5, min(1024.0 - hh * 0.5, my - (hh * 0.5 + 14.0)))
+        else:
+            # Vertical or diagonal curve between stacked elements: stay centered vertically at my, offset cleanly sideways
+            sx = -1.0 if (mx + wtxt + 26.0 > 1872.0) else 1.0
+            px = max(48.0 + wtxt * 0.5, min(1872.0 - wtxt * 0.5, mx + sx * (wtxt * 0.5 + 18.0)))
+            py = max(126.0 + hh * 0.5, min(1024.0 - hh * 0.5, my))
+        lx, ly = px - wtxt / 2.0, py - hh / 2.0
+        # Opaque background cushion + clean editorial pill border
+        rrect(ctx, lx - 3, ly - 3, wtxt + 6, hh + 6, 12); setc(ctx, th.bg, 0.96 * la); ctx.fill()
+        rrect(ctx, lx, ly + 1.5, wtxt, hh, 9); setc(ctx, (0, 0, 0), 0.05 * la); ctx.fill()
+        rrect(ctx, lx, ly, wtxt, hh, 9); setc(ctx, th.panel, 1.0 * la); ctx.fill_preserve()
+        setc(ctx, mix(th.border, col, 0.45), 0.95 * la); ctx.set_line_width(1.4); ctx.stroke()
+        put_lines(ctx, th, l1, s1, lh1, True, th.fg if st_name == "default" else col, la, px, py)
     ctx.restore()
 
 
 def draw_flow(ctx, th, pts, s, packet, alpha=1.0):
-    """Slides an optional floating packet pill smoothly beside a connector (no moving dots on the arrow)."""
+    """Slides a crisp, solid labeled packet badge smoothly beside a connector (zero marching dots)."""
     if not packet:
         return
     col = th.accent
+    fill_c, bdr_c, _ = pastel_palette(th, "accent")
     ctx.save()
     x, y, ang = poly_at(pts, s)
-    l1, s1, lh1, _ = fit(th.font, packet, 260, 44, 20, 13, True)
+    l1, s1, lh1, _ = fit(th.font, packet, 260, 44, 19, 13, True)
     wtxt = max(text_width(th.font, s1, True, l) for l in l1) + 24
-    hh = lh1 * len(l1) + 12
+    hh = lh1 * len(l1) + 10
     is_horiz = abs(math.cos(ang)) > 0.5
-    px = x - wtxt / 2 if is_horiz else (x - wtxt - 18)
-    py = (y + 20) if is_horiz else (y - hh / 2)
-    rrect(ctx, px, py + 3, wtxt, hh, hh / 2.0); setc(ctx, (0, 0, 0), 0.08 * alpha); ctx.fill()
-    rrect(ctx, px, py, wtxt, hh, hh / 2.0); setc(ctx, th.panel, 0.97 * alpha); ctx.fill_preserve()
-    setc(ctx, col, 0.85 * alpha); ctx.set_line_width(1.4); ctx.stroke()
-    put_lines(ctx, th, l1, s1, lh1, True, col, alpha, px + wtxt / 2, py + hh / 2)
+    px = x if is_horiz else (x - wtxt * 0.5 - 16.0)
+    py = (y + hh * 0.5 + 16.0) if is_horiz else y
+    lx, ly = px - wtxt / 2.0, py - hh / 2.0
+    rrect(ctx, lx, ly + 2.0, wtxt, hh, hh / 2.0); setc(ctx, (0, 0, 0), 0.06 * alpha); ctx.fill()
+    rrect(ctx, lx, ly, wtxt, hh, hh / 2.0); setc(ctx, fill_c, 0.98 * alpha); ctx.fill_preserve()
+    setc(ctx, col, 0.9 * alpha); ctx.set_line_width(1.5); ctx.stroke()
+    put_lines(ctx, th, l1, s1, lh1, True, col, alpha, px, py)
     ctx.restore()
 
 
@@ -749,7 +851,7 @@ def make_background(th, W, H, backdrop=None):
     setc(c, th.bg); c.paint()
     space = backdrop == "space"
     is_light = (sum(th.bg) / 3.0) > 0.55
-    top = mix(th.bg, (0.0, 0.01, 0.04), 0.65) if space else (mix(th.bg, (1.0, 1.0, 1.0), 0.55) if is_light else mix(th.bg, th.fg, 0.045))
+    top = mix(th.bg, (0.0, 0.01, 0.04), 0.65) if space else (mix(th.bg, (1.0, 1.0, 1.0), 0.20) if is_light else mix(th.bg, th.fg, 0.045))
     g = cairo.RadialGradient(W / 2, H * 0.45, 100, W / 2, H * 0.45, W * 0.75)
     g.add_color_stop_rgba(0, *top, 1)
     g.add_color_stop_rgba(1, *mix(th.bg, (0, 0, 0), 0.35 if space else 0.0), 1)

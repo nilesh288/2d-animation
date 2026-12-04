@@ -179,7 +179,7 @@ def cmd_preview(a):
     for ts in tl["scenes"]:
         if ts["id"] in ids:
             out = os.path.join(outdir, f"{ts['id']}.png")
-            errs = preview_scene(by[ts["id"]], ts, spec.get("meta", {}).get("theme", "dark"), out, meta_backdrop=spec.get("meta", {}).get("backdrop"))
+            errs = preview_scene(by[ts["id"]], ts, spec.get("meta", {}).get("theme", "studio"), out, meta_backdrop=spec.get("meta", {}).get("backdrop"))
             print(out if not errs else f"{ts['id']}: " + "; ".join(errs))
     return 0
 

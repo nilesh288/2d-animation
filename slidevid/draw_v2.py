@@ -13,8 +13,8 @@ from functools import lru_cache
 import cairo
 from .anim import clamp, ease
 from .draw import (
-    DRAW, ICONS, setc, mix, rrect, fit, put_lines, color_of,
-    glow_stroke, _begin, _glow_rr, card, text_width, set_font, poly_at, arrowhead,
+    DRAW, ICONS, setc, mix, rrect, fit, put_lines, color_of, pastel_palette,
+    draw_emphasis_overlay, glow_stroke, _begin, _glow_rr, card, text_width, set_font, poly_at, arrowhead,
 )
 
 U = 120.0
@@ -325,20 +325,23 @@ def draw_stack(ctx, th, o, v):
         st = None if isinstance(item, str) else item.get("style")
         col = _hud_or_col(th, st, "accent") if st else palette[i % len(palette)]
         is_act = (active is not None and (active == i or active == lbl))
-        dy_in = (1.0 - ease("out", t_layer)) * 24.0
+        dy_in = (1.0 - ease("out", t_layer)) * 12.0
         yy = y_top + i * (lh_box + gap) + dy_in
         la = a * clamp(t_layer * 1.4)
-        # subtle 3D depth lip
-        rrect(ctx, -w / 2 + 5, yy + 6, w, lh_box, 14)
-        setc(ctx, (0, 0, 0), 0.22 * la); ctx.fill()
-        card(ctx, th, -w / 2, yy, w, lh_box, 14)
-        fill_col = mix(th.panel, col, 0.28 if is_act else 0.11)
+        st_name = st or (["blue", "accent", "good", "warn"][i % 4])
+        fill_col, bdr_col, ac_col = pastel_palette(th, st_name)
+        if not is_act and (sum(th.bg) / 3.0) > 0.55:
+            fill_col = mix(th.panel, fill_col, 0.85)
+        # subtle flat 2px bottom shadow (6% opacity)
+        rrect(ctx, -w / 2, yy + 2.0, w, lh_box, 13)
+        setc(ctx, (0, 0, 0), 0.06 * la); ctx.fill()
+        card(ctx, th, -w / 2, yy, w, lh_box, 13)
         setc(ctx, fill_col, la); ctx.fill_preserve()
-        glow_stroke(ctx, th, col if (is_act or v.glow > 0.2) else mix(th.border, col, 0.45),
-                    la, 3.6 if is_act else 2.2)
-        # left color bar
-        rrect(ctx, -w / 2 + 12, yy + 12, 8, max(8.0, lh_box - 24), 4)
-        setc(ctx, col, la); ctx.fill()
+        setc(ctx, ac_col if (is_act or v.glow > 0.2) else bdr_col, la)
+        ctx.set_line_width(2.4 if is_act else 1.5); ctx.stroke()
+        # crisp left indicator bar
+        rrect(ctx, -w / 2 + 12, yy + 10, 6, max(8.0, lh_box - 20), 3)
+        setc(ctx, ac_col, la if is_act else 0.72 * la); ctx.fill()
         # text
         if sub:
             l1, s1, lh1, _ = fit(th.font, lbl, w - 60, lh_box * 0.52, 30, 16, True)
@@ -620,12 +623,11 @@ def draw_code(ctx, th, o, v):
     w, h = o.w, o.h
     x, y = -w / 2, -h / 2
     col = _hud_or_col(th, d.get("style"), "accent")
-    rrect(ctx, x - 2, y + 8, w + 4, h, 14); setc(ctx, (0, 0, 0), 0.14 * a); ctx.fill()
-    rrect(ctx, x, y + 3, w, h, 14); setc(ctx, (0, 0, 0), 0.18 * a); ctx.fill()
-    card(ctx, th, x, y, w, h, 14)
+    rrect(ctx, x, y + 2.0, w, h, 13); setc(ctx, (0, 0, 0), 0.08 * a); ctx.fill()
+    card(ctx, th, x, y, w, h, 13)
     bg_code = (0.04, 0.08, 0.14) if th.look != "studio" else (0.07, 0.11, 0.18)
     setc(ctx, bg_code, a); ctx.fill_preserve()
-    setc(ctx, mix(th.border, col, 0.25), 0.75 * a); ctx.set_line_width(1.6); ctx.stroke()
+    setc(ctx, mix(th.border, col, 0.25), 0.85 * a); ctx.set_line_width(1.5); ctx.stroke()
     # header bar
     hdr = 38.0
     ctx.save()
@@ -852,7 +854,7 @@ def draw_image(ctx, th, o, v):
             iw, ih = surf.get_width(), surf.get_height()
             sc_i = min(w / max(1, iw), h / max(1, ih))
             dw, dh = iw * sc_i, ih * sc_i
-            if v.glow > 0.08:
+            if v.glow > 0.08 and th.look == "hud":
                 col = _hud_or_col(th, d.get("style"), "accent")
                 rad = max(dw, dh) * 0.56
                 pat = cairo.RadialGradient(0, 0, rad * 0.25, 0, 0, rad)
@@ -917,9 +919,7 @@ def _resolve_morph(th, d, t, base_col):
 
 
 def draw_streams(ctx, th, sc, t, streams):
-    """Legacy stream hook: moving arrow dots are disabled across the framework.
-    If an explicit floating `packet` label is present, slides only the clean pill beside the path.
-    """
+    """Slides solid labeled packet badges smoothly along connectors (ease-in-out; zero marching dots)."""
     from .draw import poly_len
     for st in streams:
         if not st.get("packet"):
@@ -930,27 +930,30 @@ def draw_streams(ctx, th, sc, t, streams):
         pts = sc.conn_pts(c, t)
         if poly_len(pts) < 4.0:
             continue
-        col = _hud_or_col(th, st.get("style"), "accent")
+        st_name = st.get("style") or c.data.get("style", "accent")
+        col = _hud_or_col(th, st_name, "accent")
+        fill_c, _, _ = pastel_palette(th, st_name)
         spd = float(st.get("speed", 0.55))
         fade_in = clamp((t - st["t0"]) / 0.28)
         fade_out = clamp((st["t1"] - t) / 0.28)
         al_base = min(fade_in, fade_out)
         if al_base <= 0.01:
             continue
-        s = ((t - st["t0"]) * spd) % 1.0
+        s = ease("inout", ((t - st["t0"]) * spd) % 1.0)
         x, y, ang = poly_at(pts, s)
         pkt = str(st["packet"])
-        l1, s1_f, lh1, _ = fit(th.font, pkt, 240, 40, 19, 13, True)
+        l1, s1_f, lh1, _ = fit(th.font, pkt, 240, 40, 18, 13, True)
         wtxt = max(text_width(th.font, s1_f, True, l) for l in l1) + 22
         hh = lh1 * len(l1) + 10
         is_h = abs(math.cos(ang)) > 0.5
-        px = x - wtxt / 2 if is_h else (x - wtxt - 18)
-        py = (y + 18) if is_h else (y - hh / 2)
+        px = x if is_h else (x - wtxt * 0.5 - 16.0)
+        py = (y + hh * 0.5 + 14.0) if is_h else y
+        lx, ly = px - wtxt / 2.0, py - hh / 2.0
         ctx.save()
-        rrect(ctx, px, py + 2, wtxt, hh, hh / 2.0); setc(ctx, (0, 0, 0), 0.07 * al_base); ctx.fill()
-        rrect(ctx, px, py, wtxt, hh, hh / 2.0); setc(ctx, th.panel, 0.97 * al_base); ctx.fill_preserve()
-        setc(ctx, col, 0.85 * al_base); ctx.set_line_width(1.3); ctx.stroke()
-        put_lines(ctx, th, l1, s1_f, lh1, True, col, al_base, px + wtxt / 2, py + hh / 2)
+        rrect(ctx, lx, ly + 2.0, wtxt, hh, hh / 2.0); setc(ctx, (0, 0, 0), 0.06 * al_base); ctx.fill()
+        rrect(ctx, lx, ly, wtxt, hh, hh / 2.0); setc(ctx, fill_c, 0.98 * al_base); ctx.fill_preserve()
+        setc(ctx, col, 0.92 * al_base); ctx.set_line_width(1.5); ctx.stroke()
+        put_lines(ctx, th, l1, s1_f, lh1, True, col, al_base, px, py)
         ctx.restore()
 
 
@@ -991,7 +994,7 @@ def draw_pill(ctx, th, o, v):
     col, _, _, txt, morphed = _resolve_morph(th, d, v.t, base_col)
     txt = str(txt or d.get("label", ""))
     mono = bool(d.get("mono", False))
-    font = "DejaVu Sans Mono" if mono else th.font
+    font = getattr(th, "mono", "JetBrains Mono") if mono else th.font
     fsize = int(d.get("font", 22 if not mono else 20))
     fit_w = max(560.0, o.w) if d.get("auto_w", True) else max(120.0, o.w - 44.0)
     l1, s1, lh1, _ = fit(font, txt, fit_w, 92.0, fsize, 14, not mono)
@@ -1012,25 +1015,25 @@ def draw_pill(ctx, th, o, v):
         cx_off = 1880.0 - (o.x + v.dx + pw / 2.0)
     if abs(cx_off) > 0.5:
         ctx.translate(cx_off, 0.0)
-    # subtle two-layer ambient drop shadow
-    rrect(ctx, -pw / 2.0 - 1.0, -ph / 2.0 + 6.0, pw + 2.0, ph, rad)
-    setc(ctx, (0, 0, 0), 0.05 * a); ctx.fill()
-    rrect(ctx, -pw / 2.0, -ph / 2.0 + 2.5, pw, ph, rad)
-    setc(ctx, (0, 0, 0), 0.08 * a); ctx.fill()
-    # fill & crisp subtle tinted border
+    # subtle flat 2px bottom shadow (6% opacity)
+    rrect(ctx, -pw / 2.0, -ph / 2.0 + 2.0, pw, ph, rad)
+    setc(ctx, (0, 0, 0), 0.06 * a); ctx.fill()
+    # fill & crisp 1.5px flat editorial border
     rrect(ctx, -pw / 2.0, -ph / 2.0, pw, ph, rad)
     filled = bool(d.get("filled", False))
     if filled:
         setc(ctx, col, a); ctx.fill_preserve()
         txt_col = (1.0, 1.0, 1.0)
-        b_col = mix(col, th.fg, 0.12)
+        b_col = mix(col, th.fg, 0.14)
     else:
-        bg_c = mix(th.panel, col, 0.11) if d.get("style") not in (None, "default") else th.panel
+        bg_c, bdr_p, _ = pastel_palette(th, d.get("style") or "default")
         setc(ctx, bg_c, a); ctx.fill_preserve()
         txt_col = th.fg
-        b_col = col if (v.glow > 0.08 or morphed) else mix(th.border, col, 0.45)
-    setc(ctx, b_col, 0.92 * a)
-    ctx.set_line_width(1.6 if not filled else 1.4); ctx.stroke()
+        b_col = col if (v.glow > 0.08 or morphed) else bdr_p
+    setc(ctx, b_col, 0.96 * a)
+    ctx.set_line_width(2.2 if (v.glow > 0.08 or morphed) else 1.5); ctx.stroke()
+    if v.emph_mode:
+        draw_emphasis_overlay(ctx, th, -pw / 2.0, -ph / 2.0, pw, ph, rad, col, a, v.emph_mode, v.emph_prog)
     set_font(ctx, font, s1, not mono)
     cy0 = -(len(l1) - 1) * lh1 / 2.0
     for i, ln in enumerate(l1):
@@ -1043,32 +1046,30 @@ def draw_pill(ctx, th, o, v):
 
 
 def draw_stripe_card(ctx, th, o, v):
-    """Elevated modern UI card with 2-layer shadow, subtle tinted border, tinted icon badge & smooth morphs."""
+    """ByteByteGo-style flat editorial block: pastel semantic fill, 13px corners, 1.5px border, subtle 2px shadow."""
     d = o.data
-    _begin(ctx, o, v, 0.03)
+    _begin(ctx, o, v, 0.0)
     a = v.alpha
     w, h = o.w, o.h
     x, y = -w / 2.0, -h / 2.0
-    rad = 14.0
-    base_col = _hud_or_col(th, d.get("style"), "accent")
+    rad = 13.0
+    st_name = d.get("style") or "default"
+    base_col = _hud_or_col(th, st_name, "accent")
     col, lbl, sub, _, morphed = _resolve_morph(th, d, v.t, base_col)
-    # 1. Soft two-layer ambient drop shadow (diffused + contact)
-    rrect(ctx, x - 2.0, y + 9.0, w + 4.0, h, rad + 2.0); setc(ctx, (0, 0, 0), 0.055 * a); ctx.fill()
-    rrect(ctx, x, y + 3.0, w, h, rad); setc(ctx, (0, 0, 0), 0.075 * a); ctx.fill()
-    # 2. Card surface + subtle top accent hairline
-    rrect(ctx, x, y, w, h, rad); setc(ctx, th.panel, a); ctx.fill()
-    ctx.save()
-    rrect(ctx, x, y, w, h, rad); ctx.clip()
-    ctx.rectangle(x, y, w, 4.5); setc(ctx, col, 0.88 * a); ctx.fill()
-    ctx.restore()
-    # 3. Clean 1.3px subtle tinted border (glows smoothly on active/morph)
-    rrect(ctx, x, y, w, h, rad)
+    fill_c, bdr_c, _ = pastel_palette(th, "good" if (morphed and col == th.good) else st_name)
+    if morphed and base_col != col:
+        fill_c = mix(fill_c, col, 0.09)
+        bdr_c = col
+    # 1. Subtle flat bottom shadow (2px Y, 6% opacity) — zero muddy drop shadow
+    rrect(ctx, x, y + 2.0, w, h, rad); setc(ctx, (0, 0, 0), 0.06 * a); ctx.fill()
+    # 2. Semantic pastel surface + crisp 1.5px stroke (2.4px accent border when active/spotlighted)
+    rrect(ctx, x, y, w, h, rad); setc(ctx, fill_c, a); ctx.fill_preserve()
     active = v.glow > 0.08 or morphed
-    b_col = col if active else mix(th.border, col, 0.34)
-    setc(ctx, b_col, (0.95 if active else 0.88) * a)
-    ctx.set_line_width(2.0 if active else 1.3); ctx.stroke()
-    if v.glow > 0.05:
-        _glow_rr(ctx, th, x, y, w, h, rad, v.glow, a)
+    b_col = col if active else bdr_c
+    setc(ctx, b_col, (0.98 if active else 0.90) * a)
+    ctx.set_line_width(2.4 if active else 1.5); ctx.stroke()
+    if v.emph_mode:
+        draw_emphasis_overlay(ctx, th, x, y, w, h, rad, col, a, v.emph_mode, v.emph_prog)
     # 4. Optional monospace chip badge in top-right
     chip = d.get("chip")
     if chip:
@@ -1128,48 +1129,32 @@ def draw_stripe_card(ctx, th, o, v):
 
 
 def draw_chapter_hdr(ctx, th, o, v):
-    """Numbered chapter badge ('01') + bold title + self-drawing wavy accent underline + italic subtitle."""
+    """Minimal left-aligned editorial header: Inter Bold title, regular subtitle, thin divider (zero number badge)."""
     d = o.data
     a = v.alpha
     p = clamp(v.progress)
-    col = _hud_or_col(th, d.get("style"), "accent")
     x0, y0 = o.x + v.dx, o.y + v.dy
-    num = str(d.get("num", "")).strip()
     title = str(d.get("title", "")).strip()
     sub = str(d.get("subtitle", "")).strip()
     ctx.save()
     tx = x0
-    if num:
-        r = 25.0
-        ctx.new_path(); ctx.arc(x0 + r, y0, r, 0, 2 * math.pi)
-        setc(ctx, col, a); ctx.fill_preserve()
-        setc(ctx, th.fg if th.look == "studio" else (1, 1, 1), 0.85 * a); ctx.set_line_width(2.5); ctx.stroke()
-        put_lines(ctx, th, (num,), 24, 28, True, (1, 1, 1), a, x0 + r, y0)
-        tx = x0 + 2 * r + 18.0
-    tw = 320.0
     if title:
-        l1, s1, lh1, _ = fit(th.font, title, 1460, 74, 52, 28, True)
-        tw = max((text_width(th.font, s1, True, ln) for ln in l1), default=240.0)
-        put_lines(ctx, th, l1, s1, lh1, True, th.fg, a, tx, y0, align="left")
-    # Self-drawing organic wavy accent underline
-    uw = min(tw + 14.0, 920.0) * p
-    if uw > 4.0:
-        uy = y0 + 36.0
-        steps = max(8, int(uw / 12.0))
-        ctx.new_path()
-        for i in range(steps + 1):
-            ux = tx + uw * i / float(steps)
-            dy_w = math.sin(ux * 0.038) * 3.0
-            ctx.line_to(ux, uy + dy_w) if i else ctx.move_to(ux, uy + dy_w)
-        ctx.set_line_cap(cairo.LINE_CAP_ROUND)
-        setc(ctx, col, 0.95 * a); ctx.set_line_width(5.0); ctx.stroke()
-    # Italic editorial subtitle
+        l1, s1, lh1, _ = fit(th.font, title, 1620, 68, 46, 26, True)
+        put_lines(ctx, th, l1, s1, lh1, True, th.fg, a, tx, y0 - 10.0, align="left")
     if sub:
-        ctx.select_font_face(th.font, cairo.FONT_SLANT_ITALIC, cairo.FONT_WEIGHT_NORMAL)
-        ctx.set_font_size(24)
-        setc(ctx, mix(th.muted, col, 0.35), 0.92 * a)
-        ctx.move_to(tx + 2.0, y0 + 68.0)
-        ctx.show_text(sub)
+        sub_l, sub_s, sub_lh, _ = fit(th.font, sub, 1620, 36, 22, 14, False)
+        sub_col = (0.392, 0.455, 0.545) if (sum(th.bg) / 3.0) > 0.55 else th.muted  # #64748B
+        put_lines(ctx, th, sub_l[:1], sub_s, sub_lh, False, sub_col, 0.96 * a, tx, y0 + 28.0, align="left")
+    # Subtle thin bottom divider line
+    div_w = 1712.0 * clamp(p)
+    if div_w > 4.0:
+        dy = y0 + 54.0
+        ctx.new_path()
+        ctx.move_to(tx, dy)
+        ctx.line_to(tx + div_w, dy)
+        setc(ctx, th.border, 0.72 * a)
+        ctx.set_line_width(1.5)
+        ctx.stroke()
     ctx.restore()
 
 

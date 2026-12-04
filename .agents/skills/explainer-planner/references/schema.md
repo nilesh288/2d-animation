@@ -19,9 +19,9 @@
 }
 ```
 
-- **Themes:** `studio` (default Bright Studio Engineering), `hud`, `dark`, `light`, `blueprint`.
+- **Theme:** Always use `studio` (warm-white `#FAF9F6` editorial paper with semantic pastel blocks).
 - **Captions & Badges:** Always keep `"captions": false` (burned-in narration subtitles are permanently disabled and fail Stage 1 / `validate`) and `"topic_badge": false`.
-- **Scene-level options:** `id` (unique), `template`, `title`, `subtitle`, `chapter`, `chapter_num` (e.g. `"01"`), `accent`, `transition` (`"wipe"` for chapter transitions), `backdrop` (`"space"`, `"grid"`, `"none"`), plus hybrid backdrop fields:
+- **Scene-level options:** `id` (unique), `template`, `title`, `subtitle`, `chapter`, `chapter_num` (e.g. `"01"`), `accent`, `transition` (`"cut"` default within chapter, `"push"`, `"wipe"`, or `"dip"` strictly for major chapter boundaries), `backdrop` (`"none"`, `"dots"`, `"grid"`, `"space"`), plus hybrid backdrop fields:
   - `bg_asset`: exact asset `id` from `assets_manifest.json` (preferred)
   - `bg_image`: direct relative path fallback
   - `bg_alpha`: backdrop opacity (default `0.92`, use `0.20–0.35` behind foreground diagrams)

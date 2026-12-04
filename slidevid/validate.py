@@ -27,7 +27,7 @@ def validate_spec(spec, tl=None):
             "(props/images, connectors/beams, waves/cards/pills/plots/camera) and remove '_scaffold_unedited'"
         )
     try:
-        theme = load_theme(meta.get("theme", "dark"))
+        theme = load_theme(meta.get("theme", "studio"))
     except FileNotFoundError as e:
         return [str(e)], [], None
     seen = set()
@@ -128,26 +128,31 @@ def validate_spec(spec, tl=None):
                 if avail < need:
                     warnings.append(f"scene {sc_spec['id']} beat {bi}: takeaway banner only stays {avail:.1f}s (needs ~{need:.1f}s to read)")
         # dead-air check: longest stretch with no animation trigger + strict real-change anti-freeze check
-        trig = sorted([0.0] + [b["anchor"] for b in timed_beats(sc_spec, ts)] + [dur])
+        tbeats = timed_beats(sc_spec, ts)
+        all_events = []
+        for b in tbeats:
+            all_events.append((b["anchor"], b.get("intent")))
+            for sb in (b.get("sub_beats") or []):
+                all_events.append((sb["anchor"], sb.get("intent")))
+        trig = sorted([0.0] + [ta for ta, _ in all_events] + [dur])
         gap = max(b - a for a, b in zip(trig, trig[1:]))
         if gap > 5.0:
-            warnings.append(f"scene {sc_spec['id']}: {gap:.1f}s without any visual change (>5s freeze) - add a reveal/connect/step/highlight beat")
+            warnings.append(f"scene {sc_spec['id']}: {gap:.1f}s without any visual change (>5s freeze) - add a reveal/connect/step/highlight beat or sub_beats")
 
         # Close Stage 2 loophole: passive pulse/highlight/focus alone must NOT satisfy anti-freeze
         passive_intents = {"pulse", "highlight", "focus"}
-        tbeats = timed_beats(sc_spec, ts)
-        real_trig = sorted([0.0] + [b["anchor"] for b in tbeats if b.get("intent") not in passive_intents] + [dur])
+        real_trig = sorted([0.0] + [ta for ta, it in all_events if it not in passive_intents] + [dur])
         real_gap = max(b - a for a, b in zip(real_trig, real_trig[1:]))
         if real_gap > 8.0:
             warnings.append(
                 f"scene {sc_spec['id']}: {real_gap:.1f}s without a real visual change (>8s limit) - "
-                f"add reveal/hide/swap/move/connect/step/camera or split into shorter sub-scenes (pulse/highlight/focus alone do not count)"
+                f"add reveal/hide/swap/move/connect/step/camera (or sub_beats) or split into shorter sub-scenes"
             )
 
         # Hook Pacing Gate: any scene > 18s must have progressive compositional changes (not one static layout)
         if dur > 18.0:
             comp_intents = {"reveal", "hide", "swap", "move", "camera", "connect", "step", "compare", "count", "grow", "rotate", "xray"}
-            n_comp = sum(1 for b in tbeats if b.get("intent") in comp_intents)
+            n_comp = sum(1 for _, it in all_events if it in comp_intents)
             if real_gap > 8.0 or n_comp < 2:
                 warnings.append(
                     f"Hook Pacing Gate: scene {sc_spec['id']} lasts {dur:.1f}s (>18s) on a single static composition - "
@@ -198,7 +203,20 @@ def validate_spec(spec, tl=None):
             for el in sc_spec.get("elements", []):
                 et = el.get("type")
                 lbl = str(el.get("label", "")).strip()
+                sub_txt = str(el.get("sub", "")).strip()
+                ptxt = str(el.get("text", lbl)).strip()
                 lbl_words = lbl.split()
+                if et == "pill" and re.match(r"^(STEP|EXTRA)\s+\d+\s*/\s*\d+$", ptxt, re.I):
+                    warnings.append(f"scene {sc_spec['id']}: remove top-right header badge '{ptxt}' - keep top-right headers completely clean")
+                if et in ("card", "pill", "box") and ("pulse2pixel studio" in lbl.lower() or "subscribe for more" in sub_txt.lower() or "subscribe for more" in ptxt.lower()):
+                    warnings.append(f"scene {sc_spec['id']}: remove baked-in branding/subscribe card ('{lbl or ptxt}') - dedicated Pulse2Pixel outro handles Subscribe")
+                if et == "code":
+                    if el.get("float"):
+                        warnings.append(f"scene {sc_spec['id']}: terminal '{el.get('id')}' has float=true - lock terminals strictly at 1.0x scale")
+                    clines = el.get("lines") or []
+                    for hidx in (el.get("highlight_lines") or []):
+                        if isinstance(hidx, int) and 0 <= hidx < len(clines) and str(clines[hidx]).strip().startswith("#"):
+                            warnings.append(f"scene {sc_spec['id']}: terminal '{el.get('id')}' highlights comment line {hidx} - highlight active command only")
                 if et == "pill" and len(str(el.get("text", lbl))) > 58:
                     warnings.append(f"scene {sc_spec['id']}: pill '{el.get('id')}' text is {len(str(el.get('text', lbl)))} chars - keep pills under 55 chars")
                 if et in ("box", "card") and len(lbl_words) > 6:
@@ -209,6 +227,17 @@ def validate_spec(spec, tl=None):
                     hit = {w.strip(".,:;()!?").lower() for w in lbl_words} & phys_words
                     if hit:
                         warnings.append(f"scene {sc_spec['id']}: {et} '{el.get('id')}' is labeled '{lbl}' without a prop - use 'type': 'prop' or attach 'prop' to the card")
+            code_ids = {el.get("id") for el in sc_spec.get("elements", []) if el.get("type") == "code"}
+            for bi, bt in enumerate(sc_spec.get("beats", [])):
+                if "subscribe for more" in str(bt.get("to_sub", "")).lower():
+                    warnings.append(f"scene {sc_spec['id']} beat {bi}: remove 'Subscribe for more' from final technical diagram")
+                if code_ids:
+                    if bt.get("intent") == "camera":
+                        warnings.append(f"scene {sc_spec['id']} beat {bi}: camera zoom is forbidden on terminal scenes - keep terminals locked at 1.0x scale")
+                    bt_tgts = bt.get("targets") or ([bt["target"]] if bt.get("target") else [])
+                    for tid in bt_tgts:
+                        if tid in code_ids and bt.get("intent") in ("pulse", "highlight", "focus"):
+                            warnings.append(f"scene {sc_spec['id']} beat {bi}: '{bt.get('intent')}' on terminal '{tid}' is forbidden - lock terminals at 1.0x scale and slide highlight_lines instead")
         # top title/chapter safe-zone & foreground overlap checks
         if sc_spec.get("template") == "scene":
             fg_objs = []

@@ -2,7 +2,7 @@
 
 This repository is a self-contained **Hybrid 2D Motion-Graphics Studio** combining:
 1. **Google Flow `.png` Hero Assets** fetched automatically via your **unmodified `Deepx_extension`** (`http://127.0.0.1:8792`) with automatic **Gemini sparkle watermark removal** (`slidevid/alpha_48.b64`, 0% crop) and **MD5 duplicate detection**, AND
-2. **PyCairo Live Vector Animation** (`remove_bg: true` auto-cutouts, smooth `pop`/`slide`/`zoom_in` entrances, `float`/`breathe`/`sway` motion, directional `beam`s, scrolling AM/FM/sine `wave`s, `stream` connectors, `pill` badges, `card`s, auto-fitting `code` blocks, rim-indicator `gauge` dials, `camera` zooms, and `-14 LUFS` broadcast mastering).
+2. **PyCairo ByteByteGo-Style Live Vector Animation (`slidevid` v8.0):** Role-aware non-repeating calm entrances (`slide_up_settle`, `mask_wipe`, `scale_anchor`, `draw_on`), `sub_beats` inside 14–20 word sentences, distinct `highlight`/`focus`/`pulse` emphasis (`underline`, `bracket`, `tint`, `lift`, `dim_others`, `ripple`), seamless intra-chapter `cut` transitions, clean `connect` arrows + labeled `flow` packet pills, flat semantic pastel `card`s, `pill` badges, rock-steady `1.0x` `code` blocks, `gauge` dials, clean `-14 LUFS` mastering, zero beat chimes, and `+1.5s` end-tail safety padding.
 
 ## Prerequisites (`Deepx_extension` Bridge)
 - `Deepx_extension` is **not** bundled inside this package and requires zero modifications.
@@ -58,8 +58,8 @@ This repository is a self-contained **Hybrid 2D Motion-Graphics Studio** combini
    - **Canvas Rules:** Always keep `"theme": "studio"`, `"captions": false` (burned-in narration subtitles are permanently disabled), `"topic_badge": false`, `"progress_bar": false`, `"sfx": true`.
    - **Scene Backdrops:** `"bg_asset": "earth_ionosphere_arc", "bg_alpha": 0.28, "bg_pan": true`.
    - **Smooth Motion Flags on `type: "image"`:** `"enter"` (`"pop"`, `"slide_left"`, `"slide_right"`, `"slide_up"`, `"zoom_in"`), `"float": true`, `"breathe": true`, `"sway": true`.
-   - **Dual-View Hybrid Standard (Never Image-Only Slides):** Combine **Left Zone (Real-World Anchor)** (`image`/`prop`) with **Right Zone (Live Technical Breakdown)** (`stack`, `card`, `pill`, `connector` + `stream`/`flow`, `code`, `gauge`, `callout`) built progressively beat-by-beat. Stage 2 enforces the **Hybrid Diagram Gate**.
-   - **High-Motion Opening Hook Pacing:** Split opening 35–45s topics (`s01`, `s02`) into **5–6 sub-scenes** (`s01a`–`s01e`, `s02a`–`s02e`) of **6–8s** sharing the chapter `title`. Repeating `pulse`/`highlight`/`focus` on static objects does **not** reset the real-change timer; Stage 2 requires a **real visual change** (`reveal`/`hide`/`swap`/`move`/`stream`/`camera`) every **<= 8s**, **>= 5 sub-scenes** (or stage changes) in the first **45s**, and no **> 18s** static scenes.
+   - **Dual-View Hybrid Standard (Never Image-Only Slides):** Combine **Left Zone (Real-World Anchor)** (`image`/`prop`/`code`) with **Right Zone (Live Technical Breakdown)** (`stack`, `card`, `pill`, `connector` + `flow` packet pills, `gauge`, `callout`) built progressively beat-by-beat using `cut` transitions within chapters. Stage 2 enforces the **Hybrid Diagram Gate**.
+   - **High-Motion Opening Hook Pacing:** Split opening 35–45s topics (`s01`, `s02`) into **5–6 sub-scenes** (`s01a`–`s01e`, `s02a`–`s02e`) of **6–8s** sharing the chapter `title`. Repeating `pulse`/`highlight`/`focus` on static objects does **not** reset the real-change timer; Stage 2 requires a **real visual change** (or `sub_beats` trigger inside 14–20 word beats: `reveal`/`hide`/`swap`/`move`/`connect`/`step`/`camera`) every **<= 8s**, **>= 5 sub-scenes** (or stage changes) in the first **45s**, and no **> 18s** static scenes.
    - **Zero Overlaps & Anti-Freeze Gate:** Stage 2 hard-fails on missing PNGs, invalid `card` props/icons, accidental overlaps (unless `"allow_overlap": true` is explicitly set), static freezes `> 5s`, `> 8s` without a real visual change, Hook Pacing Gate failures, and Hybrid Diagram Gate failures.
    - Remove `"_scaffold_unedited"` from `meta`, then verify:
    ```bash
@@ -72,7 +72,7 @@ This repository is a self-contained **Hybrid 2D Motion-Graphics Studio** combini
    # REQUIRED: Open and visually inspect projects/<name>/out/<name>_storyboard.png!
    python3 -m slidevid check projects/<name> --stage 3
 
-   python3 -m slidevid align projects/<name> --audio projects/<name>/voiceover.mp3 --rms
+   python3 -m slidevid align projects/<name> --audio projects/<name>/voiceover.mp3 --words projects/<name>/words.json
    python3 -m slidevid render projects/<name>
    python3 -m slidevid check projects/<name> --stage 4
    # Optional (not required): python3 -m slidevid srt projects/<name>

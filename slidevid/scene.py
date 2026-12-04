@@ -76,6 +76,10 @@ class Scene:
         self.banners = 0
         self.cam = None
         self.sorted = None
+        self._in_trans = spec.get("_in_trans", spec.get("transition") or "cut")
+        self._out_trans = spec.get("_out_trans", "cut")
+        self._last_entrance = None
+        self._ent_seq = 0
 
     # ---- bookkeeping
     def err(self, msg):
@@ -106,28 +110,29 @@ class Scene:
         return sorted(set(vis) | set(self.alias))
 
     def finalize_start(self):
-        """Objects with show='start' fade in at the very start of the scene."""
+        """Objects with show='start' enter smoothly; seamless 'cut' keeps shared chrome & terminals instant."""
+        from .motion import pick_entrance, apply_entrance
+        is_cut = (getattr(self, "_in_trans", "cut") == "cut")
         k = 0
         for o in self.objs:
             if o.show == "start":
-                t0 = 0.05 + 0.07 * k
-                ent = o.data.get("enter")
-                o.tween("opacity", t0, 0.42 if o.kind == "code" else 0.48, 1.0, "out", frm=0.0)
-                if o.kind == "code":
-                    # Lock terminals strictly at scale 1.0 with zero translation jump
-                    o.init["scale"] = 1.0
-                elif ent in ("pop", "zoom_in") or (ent is None and o.kind == "image"):
-                    o.tween("scale", t0, 0.52, 1.0, "back" if ent != "zoom_in" else "out", frm=0.90)
-                elif ent in ("slide_left", "left"):
-                    o.tween("dx", t0, 0.48, 0.0, "out", frm=42.0)
-                elif ent in ("slide_right", "right"):
-                    o.tween("dx", t0, 0.48, 0.0, "out", frm=-42.0)
-                else:
-                    o.tween("dy", t0, 0.42, 0.0, "out", frm=14.0)
+                if is_cut and (o.sticky or o.kind == "code" or o.id in ("step_pill", "opt_pill", "opt_pill2")):
+                    o.init["opacity"] = 1.0
+                    o.init["progress"] = 1.0
+                    o.tw = [tw for tw in o.tw if tw[0] != "progress"]
+                    o.shown_at = 0.0
+                    continue
+                t0 = 0.0 if is_cut else (0.04 + 0.06 * k)
+                if is_cut:
+                    t0 = 0.05 * k
+                variant = pick_entrance(self, o)
+                apply_entrance(self, o, t0, variant, dur=0.44)
                 o.shown_at = 0.0
                 k += 1
             elif o.show == "now":   # visible from frame 0, no intro animation (for scene continuations)
                 o.init["opacity"] = 1.0
+                o.init["progress"] = 1.0
+                o.tw = [tw for tw in o.tw if tw[0] != "progress"]
                 o.shown_at = 0.0
 
     def ordered(self):
@@ -182,17 +187,20 @@ class Scene:
             if op <= 0.003:
                 sig.append(0)
                 continue
-            dim = foc = glow = 0.0
+            dim = foc = glow = emph_prog = 0.0
+            emph_mode = ""
             zoom_boost = 1.0
-            if ws and not o.sticky and o.kind != "code":
+            if ws and not o.sticky and o.kind != "code" and o.id not in ("step_pill", "opt_pill", "opt_pill2"):
                 for w, sp in ws:
                     ids = sp["ids"]
                     if o.id in ids:
                         glow = max(glow, w)
-                        # Gentle narration-synced zoom-in (6% highlight, 8% focus) that auto-resets to 1.0x
-                        zb = 1.0 + (0.08 if sp["focus"] else 0.06) * w
-                        if zb > zoom_boost:
-                            zoom_boost = zb
+                        emph_mode = sp.get("mode", emph_mode or "tint")
+                        emph_prog = max(emph_prog, clamp((t - sp["t0"]) / max(0.18, min(0.42, sp["t1"] - sp["t0"]))))
+                        if sp.get("mode") == "lift":
+                            zb = 1.0 + 0.03 * w
+                            if zb > zoom_boost:
+                                zoom_boost = zb
                     elif o.kind == "connector" and (o.data.get("from") in ids or o.data.get("to") in ids):
                         pass
                     elif sp.get("dim_others", False):
@@ -214,22 +222,22 @@ class Scene:
             xr_v = o.val("xray", t)
             o.data["_xray"] = xr_v
             sc_val = 1.0 if o.kind == "code" else (o.val("scale", t) * zoom_boost)
-            vals = (op, o.val("dx", t) + dxo, o.val("dy", t) + dyo, sc_val, o.val("progress", t), dim, foc, glow, o.val("scan", t))
+            vals = (op, o.val("dx", t) + dxo, o.val("dy", t) + dyo, sc_val, o.val("progress", t), dim, foc, glow, o.val("scan", t), emph_mode, emph_prog)
             vis.append((o, vals))
-            extra_sig = ()
+            extra_sig = (emph_mode, round(emph_prog, 3)) if emph_mode else ()
             if o.kind == "code" and (o.data.get("_hl_windows") or o.data.get("_line_windows")):
                 from .draw_v2 import _code_state
                 vn, _, hlt, hls, lf = _code_state(o.data, t, len(o.data.get("lines") or []))
-                extra_sig = (vn, round(hlt or -1.0, 3), round(hls, 3), tuple((k, round(v_, 3)) for k, v_ in sorted(lf.items())))
+                extra_sig += (vn, round(hlt or -1.0, 3), round(hls, 3), tuple((k, round(v_, 3)) for k, v_ in sorted(lf.items())))
             elif o.kind == "stack" and o.data.get("_active_windows"):
                 act_s = o.data.get("active")
                 for tw, av in o.data["_active_windows"]:
                     if t >= tw:
                         act_s = av
-                extra_sig = ("act", act_s)
+                extra_sig += ("act", act_s)
             elif o.data.get("_morphs"):
-                extra_sig = tuple(round(clamp((t - m["t"]) / 0.45), 3) for m in o.data["_morphs"] if t >= m["t"])
-            sig.append(tuple(round(x, 3) for x in vals) + (round(rot_v, 2), round(xr_v, 3)) + extra_sig)
+                extra_sig += tuple(round(clamp((t - m["t"]) / 0.45), 3) for m in o.data["_morphs"] if t >= m["t"])
+            sig.append(tuple(round(x, 3) for x in vals[:9]) + (round(rot_v, 2), round(xr_v, 3)) + extra_sig)
         flows = []
         for f in self.flows:
             if f["t0"] <= t <= f["t1"]:
@@ -255,10 +263,13 @@ class Scene:
             if c0 <= t < c1:
                 cap = txt
         sig.append(("c", cap))
-        fade_in = 1.0 - ss(t / 0.22) if t < 0.22 else 0.0
-        fade_out = ss((t - (self.dur - 0.28)) / 0.28)
+        has_now = any(o.show == "now" for o in self.objs)
+        in_tr = getattr(self, "_in_trans", "cut")
+        out_tr = getattr(self, "_out_trans", "cut")
+        fade_in = (1.0 - ss(t / 0.20)) if (in_tr == "dip" and not has_now and t < 0.20) else 0.0
+        fade_out = ss((t - (self.dur - 0.24)) / 0.24) if (out_tr == "dip" and t > (self.dur - 0.24)) else 0.0
         fade = max(fade_in, fade_out)
         sig.append(("o", round(fade, 3)))
-        if cont:
+        if cont or (in_tr in ("push", "wipe") and t < 0.42):
             sig.append(("t", round(t, 4)))
         return Frame(vis, flows, emit, streams, cap, fade, cam, tuple(sig))

@@ -1,19 +1,19 @@
 # Beat Vocabulary Reference
 
 A beat is `{"text": "...", "intent": "...", ...}`. `text` is the exact narration sentence (aim for 8–25 words per beat so visual changes stay under `5s`).
-Common optional fields: `anchor_word` (word in `text` where the animation lands), `anchor_nth` (2 = second occurrence), `style`, `stagger` (seconds between multi-target reveals, e.g. `0.35`).
+Common optional fields: `anchor_word` (word in `text` where the animation lands), `anchor_nth` (2 = second occurrence), `style`, `stagger` (seconds between multi-target reveals, e.g. `0.35`), `emphasis` (`underline`, `bracket`, `tint`, `lift`, `dim_others`, `ripple`), and `sub_beats` (list of timed sub-actions `{"anchor_word": "...", "intent": "...", "target": "..."}` or `"at": 0.5` inside 14–20 word beats).
 
 | intent | targets | what the viewer sees | extra fields |
 |---|---|---|---|
-| `reveal` | `"target": "id"` or `"targets": ["a", "b"]` | element(s) enter with smooth motion (staggered if list) | `style`: `pop`, `slide_left`, `slide_right`, `slide_up`, `zoom_in`, `up`, `down`, `left`, `right`, `fade`, `draw`, `drop`, `scan`; `stagger` |
+| `reveal` | `"target": "id"` or `"targets": ["a", "b"]` | element(s) enter with role-aware non-repeating calm motion (`slide_up_settle`, `mask_wipe`, `scale_anchor`, `draw_on`) | `style`, `stagger`, `role` (`hero`, `support`, `data`, `label`, `connector`, `background`) |
 | `swap` | `"hide": ["old"]`, `"target"` / `"targets": ["new"]` | cleanly hides old element(s) and reveals new ones in one beat | `style`, `stagger` |
 | `hide` | element id(s) | fades out element(s) cleanly to make room on stage | |
-| `highlight` | element id(s) | target gently zooms in (+6%) with soft glow and smoothly resets to 1.0x; other objects stay crisp (no dimming/blur) | |
-| `focus` | element id(s) | stronger gentle zoom-in (+8%) with soft glow and smooth reset to 1.0x; other objects stay crisp (no dimming/blur) | |
+| `highlight` | element id(s) | sweeps crisp accent `underline` + `tint` under active label (code terminals highlight `highlight_lines` without zooming) | `emphasis`: `underline` (default), `tint`, `bracket`, `lift`, `dim_others`, `ripple` |
+| `focus` | element id(s) | draws crisp corner `bracket` outline + `dim_others` (~48% inactive opacity) spotlight | `emphasis`: `bracket` (default), `dim_others`, `tint`, `underline`, `lift` |
 | `connect` | connector id, or `"from": "a", "to": "b"` | arrow draws itself cleanly from A to B (waits for both endpoints) | |
 | `flow` | connector id | optional clean labelled packet pill slides beside connector (no arrow dots) | `packet`: short label (e.g. `"TLS 1.3"`) |
-| `pulse` | element id(s) | clean scale-pop + soft glow on target(s) | `rings: true` (opt-in ONLY for RF/sonar broadcasts; supports `to`, `reach`, `gap`, `speed`, `for`) |
-| `camera` | none | smooth pan & zoom onto target or `[x, y]`; auto-resets to `1.0` at beat end | `zoom` (e.g. `1.5`), `focus` (element id or `[x, y]`), `duration` (`1.4`), `hold: true` (keep zoom) |
+| `pulse` | element id(s) | gentle `lift` (`+3%` subtle scale + soft shadow) or `ripple` ring wave on icons (`rings: true`) | `emphasis`: `lift` (default) or `ripple`; `rings: true` (for icon/broadcast) |
+| `camera` | none | subtle calm zoom (`1.0x` default, capped `<= 1.05x`, **never** on terminal scenes); auto-resets to `1.0` | `zoom` (max `1.05`), `focus` (element id or `[x, y]`), `duration` (`1.4`), `hold: true` |
 | `count` | `stat`, `gauge`, or `bar` id(s) / `"all"` | number/dial/bar animates smoothly from 0 to target value | |
 | `grow` | `circle`, `orbit`, `wave`, `vector`, `beam` id(s) | draws outward progressively | `duration` (default `1.1`) |
 | `move` | element id(s) | glides smoothly to a new position | `to`: `[x, y]` units or element id, `duration` |
@@ -38,6 +38,6 @@ Common optional fields: `anchor_word` (word in `text` where the animation lands)
 ```json
 {"text": "Compressed air flows straight into the combustion chamber.", "intent": "connect", "target": "c_airflow", "anchor_word": "flows"}
 {"text": "Next, we swap the wireframe mesh for the shaded pixel grid.", "intent": "swap", "hide": ["mesh"], "targets": ["pixels", "shader"], "stagger": 0.35}
-{"text": "Zooming into the shader core shows sixty frames per second.", "intent": "camera", "focus": "shader", "zoom": 1.45, "duration": 1.3}
+{"text": "We zoom slightly on the shader core while keeping all peripheral blocks anchored on the canvas.", "intent": "camera", "focus": "shader", "zoom": 1.04, "duration": 1.2}
 {"text": "Frame rate climbs steadily to sixty FPS.", "intent": "count", "target": "fps_gauge", "anchor_word": "sixty"}
 ```

@@ -21,6 +21,37 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG_PATH = REPO_ROOT / ".agents" / "voice_config.json"
 MAX_CHUNK_CHARS = 380
 
+# Reusable Kokoro-only pronunciation normalizer (never mutates scripts, on-screen labels, or terminal code).
+TTS_PRONUNCIATION_MAP: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(pat, flags), repl)
+    for pat, repl, flags in (
+        (r"\bRAM\b", "ram", 0),
+        (r"\bARM\b", "Arm", 0),
+        (r"\blibncurses[- ]?dev\b", "lib en-curses dev", re.IGNORECASE),
+        (r"\blibssl[- ]?dev\b", "lib S-S-L dev", re.IGNORECASE),
+        (r"\blibelf[- ]?dev\b", "lib elf dev", re.IGNORECASE),
+        (r"\bcpio\b", "C-P-I-O", re.IGNORECASE),
+        (r"\blocalmodconfig\b", "local mod config", re.IGNORECASE),
+        (r"\bolddefconfig\b", "old def config", re.IGNORECASE),
+        (r"\btinyconfig\b", "tiny config", re.IGNORECASE),
+        (r"\bkernelrelease\b", "kernel release", re.IGNORECASE),
+        (r"\binitramfs\b", "in-it ram F-S", re.IGNORECASE),
+        (r"\bdmesg\b", "d-message", re.IGNORECASE),
+        (r"\bnographic\b", "no graphic", re.IGNORECASE),
+        (r"\bnokaslr\b", "no K-A-S-L-R", re.IGNORECASE),
+        (r"\b(?:Ctrl[- ]A|Control A)\b", "Control, A,", re.IGNORECASE),
+        (r"\bqemu(?=-system|\b)", "Q-E-M-U", re.IGNORECASE),
+    )
+]
+
+
+def normalize_tts_pronunciation(text: str) -> str:
+    """Apply word-boundary phonetic mappings purely to text sent into Kokoro TTS."""
+    out = text
+    for pattern, replacement in TTS_PRONUNCIATION_MAP:
+        out = pattern.sub(replacement, out)
+    return out
+
 
 def _resolve_repo_path(path_value: str) -> Path:
     """Resolve config paths relative to the repository root when not absolute."""
@@ -106,8 +137,38 @@ def load_voice_config(config_path: Path) -> dict:
     return cfg
 
 
-def synthesize_to_mp3(script_path: Path, output_mp3: Path, config_path: Path) -> None:
-    """Synthesize plain-text narration into a 192 kbps MP3 file."""
+def _chunk_word_spans(chunk_text: str, t0: float, t1: float) -> list[dict]:
+    """Distribute exact Kokoro chunk [t0, t1] across tokens with clause/sentence pause awareness."""
+    raw_words = chunk_text.split()
+    if not raw_words or t1 <= t0:
+        return []
+    weights = []
+    for rw in raw_words:
+        clean = re.sub(r"[^a-zA-Z0-9']", "", rw)
+        w = max(2.0, float(len(clean)) + 1.5)
+        if rw.endswith((".", "!", "?")):
+            w += 3.5
+        elif rw.endswith((",", ";", ":")):
+            w += 1.6
+        weights.append(w)
+    tot = sum(weights) or 1.0
+    dur = t1 - t0
+    out: list[dict] = []
+    cur = t0
+    for rw, w in zip(raw_words, weights):
+        wdur = dur * (w / tot)
+        out.append({"word": rw, "start": round(cur, 4), "end": round(cur + wdur, 4)})
+        cur += wdur
+    return out
+
+
+def synthesize_to_mp3(
+    script_path: Path,
+    output_mp3: Path,
+    config_path: Path,
+    words_out: Path | None = None,
+) -> None:
+    """Synthesize plain-text narration into a 192 kbps MP3 file + exact chunk/word timing JSON."""
     if not script_path.is_file():
         raise FileNotFoundError(f"Script file not found: {script_path}")
 
@@ -131,20 +192,32 @@ def synthesize_to_mp3(script_path: Path, output_mp3: Path, config_path: Path) ->
     )
 
     audio_segments: list[np.ndarray] = []
+    chunk_records: list[dict] = []
+    word_records: list[dict] = []
     sample_rate: int | None = None
+    cur_sample = 0
 
     for idx, chunk in enumerate(chunks):
-        samples, sr = kokoro.create(chunk, voice=blended_voice, speed=speed, lang=lang)
+        spoken_chunk = normalize_tts_pronunciation(chunk)
+        samples, sr = kokoro.create(spoken_chunk, voice=blended_voice, speed=speed, lang=lang)
         if sample_rate is None:
             sample_rate = int(sr)
         elif int(sr) != sample_rate:
             raise RuntimeError(f"Sample rate mismatch: expected {sample_rate}, got {sr}")
 
-        audio_segments.append(np.asarray(samples, dtype=np.float32))
+        seg = np.asarray(samples, dtype=np.float32)
+        c_start = cur_sample / float(sample_rate)
+        c_end = (cur_sample + len(seg)) / float(sample_rate)
+        chunk_records.append({"text": chunk, "start": round(c_start, 4), "end": round(c_end, 4)})
+        word_records.extend(_chunk_word_spans(chunk, c_start, c_end))
+        audio_segments.append(seg)
+        cur_sample += len(seg)
+
         if idx < len(chunks) - 1 and pause_seconds > 0:
             pause_samples = int(round(sample_rate * pause_seconds))
             if pause_samples > 0:
                 audio_segments.append(np.zeros(pause_samples, dtype=np.float32))
+                cur_sample += pause_samples
 
     assert sample_rate is not None
     combined_audio = np.concatenate(audio_segments)
@@ -178,9 +251,20 @@ def synthesize_to_mp3(script_path: Path, output_mp3: Path, config_path: Path) ->
 
     elapsed = time.perf_counter() - start_time
     audio_duration = len(combined_audio) / sample_rate
+    if words_out is not None:
+        words_out.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "source": "kokoro-chunks",
+            "sample_rate": sample_rate,
+            "duration": round(audio_duration, 4),
+            "chunks": chunk_records,
+            "words": word_records,
+        }
+        words_out.write_text(json.dumps(payload, indent=1), encoding="utf-8")
     print(
         f"Synthesized {len(chunks)} chunk(s) -> {output_mp3} "
         f"(audio={audio_duration:.2f}s, synth_time={elapsed:.2f}s)"
+        + (f", words -> {words_out}" if words_out is not None else "")
     )
 
 
@@ -203,10 +287,22 @@ def main() -> int:
         default=str(DEFAULT_CONFIG_PATH),
         help=f"Path to voice_config.json (default: {DEFAULT_CONFIG_PATH})",
     )
+    parser.add_argument(
+        "--words-out",
+        default="",
+        help="Optional output path for exact chunk/word timing JSON (default: <output_dir>/words.json)",
+    )
+    parser.add_argument(
+        "--no-words",
+        action="store_true",
+        help="Disable writing words.json timing sidecar",
+    )
     args = parser.parse_args()
 
+    out_mp3 = Path(args.output_mp3)
+    w_out = None if args.no_words else (Path(args.words_out) if args.words_out else out_mp3.parent / "words.json")
     try:
-        synthesize_to_mp3(Path(args.script_path), Path(args.output_mp3), Path(args.config))
+        synthesize_to_mp3(Path(args.script_path), out_mp3, Path(args.config), words_out=w_out)
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

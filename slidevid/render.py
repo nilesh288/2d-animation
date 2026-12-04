@@ -6,6 +6,7 @@ from .theme import load_theme
 from .templates import build_scene, W as BASE_W, H as BASE_H
 from .beats import apply_beats
 from .timeline import timed_beats
+from .motion import resolve_scene_transitions
 from .draw import DRAW, V, draw_flow, make_background, setc, put_lines, fit, rrect
 from . import draw_extra  # noqa: F401  (registers earth/orbit/ring/pin/... drawers)
 from . import draw_v2     # noqa: F401  (registers universal primitives & icons)
@@ -15,9 +16,13 @@ from .draw_v2 import draw_streams, draw_progress_bar, draw_topic_pill
 from .sfx import synthesize_sfx_track
 
 
-def build_scene_timed(spec_scene, tl_scene, theme, captions=False):
+def build_scene_timed(spec_scene, tl_scene, theme, captions=False, in_trans=None, out_trans=None):
     dur = tl_scene["end"] - tl_scene["start"]
     sc = build_scene(spec_scene, theme, dur)
+    if in_trans is not None:
+        sc._in_trans = in_trans
+    if out_trans is not None:
+        sc._out_trans = out_trans
     sc.finalize_start()
     tb = timed_beats(spec_scene, tl_scene)
     apply_beats(sc, tb)
@@ -38,22 +43,26 @@ def _draw_obj(ctx, th, sc, o, vals, t):
     fn = DRAW.get(o.kind)
     if not fn:
         return
-    v = V(*vals, strength=th.dim)
+    if len(vals) >= 11:
+        v = V(*vals[:9], emph_mode=vals[9], emph_prog=vals[10], strength=th.dim)
+    else:
+        v = V(*vals, strength=th.dim)
     v.t, v.sc = t, sc
     sv = vals[8]
-    if sv < 0.999:   # hud scan-in: reveal top-to-bottom behind a bright scan line
+    if sv < 0.999:   # clean mask-wipe clip (with laser line only on HUD theme)
         x0, y0, w, h = o.x + vals[1] - o.w / 2 - 40, o.y + vals[2] - o.h / 2 - 40, o.w + 80, o.h + o.extra_h + 80
         ctx.save()
         ctx.rectangle(x0, y0, w, h * sv)
         ctx.clip()
         fn(ctx, th, o, v)
         ctx.restore()
-        ctx.new_path()
-        ctx.move_to(x0, y0 + h * sv)
-        ctx.line_to(x0 + w, y0 + h * sv)
-        setc(ctx, th.accent, 0.9 * min(1.0, vals[0]))
-        ctx.set_line_width(3)
-        ctx.stroke()
+        if th.look == "hud":
+            ctx.new_path()
+            ctx.move_to(x0, y0 + h * sv)
+            ctx.line_to(x0 + w, y0 + h * sv)
+            setc(ctx, th.accent, 0.9 * min(1.0, vals[0]))
+            ctx.set_line_width(3)
+            ctx.stroke()
         return
     fn(ctx, th, o, v)
 
@@ -65,6 +74,11 @@ def draw_frame(sc, ctx, t, bg, W, H, fr=None, progress_frac=None, chapter="", to
     ctx.set_source_surface(bg, 0, 0)
     ctx.paint()
     ctx.scale(W / float(BASE_W), H / float(BASE_H))
+    in_tr = getattr(sc, "_in_trans", sc.spec.get("transition") or "cut")
+    if in_tr == "push" and t < 0.38:
+        from .anim import ease as _ease
+        dx_p = (1.0 - _ease("expo_out", t / 0.38)) * float(BASE_W)
+        ctx.translate(dx_p, 0.0)
     if sc.spec.get("bg_image") or sc.spec.get("bg_asset"):
         from .assets_plan import resolve_asset_path, resolve_manifest_asset
         from .draw_v2 import _load_image_surface
@@ -87,7 +101,7 @@ def draw_frame(sc, ctx, t, bg, W, H, fr=None, progress_frac=None, chapter="", to
     cam_tf = None
     if fr.cam:
         z, cx, cy = fr.cam
-        z = max(0.5, float(z))
+        z = max(0.5, min(1.05, float(z))) if not any(x.kind == "code" for x in sc.objs) else 1.0
         if z >= 1.0:
             hw = BASE_W / (2.0 * z)
             hh = BASE_H / (2.0 * z)
@@ -123,11 +137,11 @@ def draw_frame(sc, ctx, t, bg, W, H, fr=None, progress_frac=None, chapter="", to
         setc(ctx, th.bg, 0.82)
         ctx.fill()
         put_lines(ctx, th, lines, size, lh, False, th.fg, 1.0, 960, 1000)
-    if sc.spec.get("transition") == "wipe" and t < 0.42:
+    if in_tr == "wipe" and t < 0.40:
         from .anim import ease as _ease
-        u = _ease("inout", t / 0.42)
+        u = _ease("expo_out", t / 0.40)
         wx = BASE_W * u
-        setc(ctx, th.accent, 0.96)
+        setc(ctx, th.bg, 0.98)
         ctx.rectangle(wx, 0, BASE_W - wx, BASE_H)
         ctx.fill()
     elif fr.fade > 0.001:
@@ -153,7 +167,8 @@ def _render_scene(job):
     if os.path.isfile(out_path) and os.path.isfile(hp) and open(hp).read().strip() == h and not settings.get("force"):
         return spec_scene["id"], "cached", 0, 0.0
     t_start = time.time()
-    sc = build_scene_timed(spec_scene, tl_scene, theme, settings.get("captions", False))
+    sc = build_scene_timed(spec_scene, tl_scene, theme, settings.get("captions", False),
+                           in_trans=settings.get("_in_trans"), out_trans=settings.get("_out_trans"))
     if sc.errors:
         return spec_scene["id"], "error: " + "; ".join(sc.errors), 0, 0.0
     f0 = round(tl_scene["start"] * fps)
@@ -217,11 +232,14 @@ def render_project(spec, tl, project_dir, audio=None, draft=False, jobs=2, only=
                 "milestones": [round(ts["start"] / total_dur, 4) for ts in tl["scenes"]] + [1.0],
                 "enc_threads": 2, "project_dir": os.path.abspath(project_dir)}
     scene_by_id = {s["id"]: s for s in spec["scenes"]}
+    trans_map = {s["id"]: tr for s, tr in zip(spec["scenes"], resolve_scene_transitions(spec["scenes"]))}
     todo = []
     for ts in tl["scenes"]:
         if only and ts["id"] not in only:
             continue
-        todo.append((scene_by_id[ts["id"]], ts, settings, os.path.join(tmp, f"{ts['id']}.mp4")))
+        in_tr, out_tr = trans_map.get(ts["id"], ("cut", "cut"))
+        sc_set = dict(settings, _in_trans=in_tr, _out_trans=out_tr)
+        todo.append((scene_by_id[ts["id"]], ts, sc_set, os.path.join(tmp, f"{ts['id']}.mp4")))
     status_path = os.path.join(project_dir, "status.json")
     status = {}
     if os.path.isfile(status_path):
@@ -254,10 +272,10 @@ def render_project(spec, tl, project_dir, audio=None, draft=False, jobs=2, only=
     outdir = os.path.join(project_dir, "out")
     os.makedirs(outdir, exist_ok=True)
     out = out or os.path.join(outdir, f"{name}{'_draft' if draft else ''}.mp4")
-    sfx_on = bool(meta.get("sfx", True))
+    sfx_on = bool(meta.get("sfx", True)) and not bool(meta.get("sfx_mute", False))
     sfx_wav = os.path.join(tmp, f"{name}_sfx.wav") if sfx_on else None
     if sfx_wav:
-        synthesize_sfx_track(spec, tl, sfx_wav)
+        sfx_wav = synthesize_sfx_track(spec, tl, sfx_wav)
     from .post import append_audio_mux_args
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst]
     append_audio_mux_args(cmd, audio=audio, sfx_wav=sfx_wav, music=music, loudnorm=loudnorm)

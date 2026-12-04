@@ -3,6 +3,7 @@
 Each timed beat dict has: intent, target(s), anchor (scene-local seconds when the key word is spoken),
 start/end (scene-local seconds of the sentence), text, plus intent-specific fields."""
 from .scene import Obj
+from .motion import pick_entrance, apply_entrance, resolve_emphasis_mode
 
 INTENTS = ("reveal", "grow", "highlight", "focus", "connect", "flow", "stream",
            "step", "count", "compare", "summarize", "orbit", "pulse", "move", "camera", "hide", "rotate", "xray", "swap")
@@ -32,54 +33,8 @@ def _targets(beat):
 
 
 def _reveal_obj(sc, o, t, style=None, dur=0.5):
-    if style is None:
-        style = o.data.get("enter") or (HUD_STYLE.get(o.kind) if sc.theme.look == "hud" else None) or DEFAULT_STYLE.get(o.kind, "up")
-    style_map = {"slide_left": "left", "slide_right": "right", "slide_up": "up", "slide_down": "down"}
-    style = style_map.get(style, style)
-    if o.kind == "code":
-        # Lock terminals strictly at scale 1.0 (only fade or progress reveal)
-        o.tween("opacity", t, 0.35, 1.0, "out")
-        if style in ("draw", "construct"):
-            o.tween("progress", t, 0, 0.0, "linear", frm=0.0)
-            o.tween("progress", t, max(dur, 0.75), 1.0, "inout")
-        if o.shown_at is None:
-            o.shown_at = t
-        return
-    if o.kind == "card" and style == "pop":
-        style = "up"
-        dur = 0.42
-    if style == "scan":
-        o.tween("opacity", t, 0.05, 1.0, "out")
-        o.tween("scan", t, 0, 0.0, "linear", frm=0.0)
-        o.tween("scan", t, 0.9, 1.0, "linear")
-    elif style in ("draw", "construct"):
-        o.tween("opacity", t, 0.2, 1.0, "out")
-        o.tween("progress", t, 0, 0.0, "linear", frm=0.0)
-        o.tween("progress", t, max(dur, 0.95), 1.0, "inout")
-    elif style == "drop":
-        o.tween("opacity", t, 0.15, 1.0, "out")
-        o.tween("dy", t, 0, 0, "linear", frm=-170.0)
-        o.tween("dy", t, 0.8, 0.0, "bounce")
-    elif style == "fade":
-        o.tween("opacity", t, 0.55, 1.0, "out")
-    else:
-        o.tween("opacity", t, dur * 0.7, 1.0, "out")
-        if style == "pop":
-            o.tween("scale", t, 0, 0.88, "linear", frm=0.88)
-            o.tween("scale", t, max(dur, 0.48), 1.0, "back")
-        elif style == "zoom_in":
-            o.tween("scale", t, 0, 0.80, "linear", frm=0.80)
-            o.tween("scale", t, max(dur, 0.55), 1.0, "out")
-        elif style in ("up", "down"):
-            dist_y = 16.0 if o.kind in ("card", "pill", "stack") else 28.0
-            o.tween("dy", t, 0, 0, "linear", frm=dist_y if style == "up" else -dist_y)
-            o.tween("dy", t, dur, 0.0, "out")
-        elif style in ("left", "right"):
-            dist_x = 32.0 if o.kind in ("card", "pill", "stack") else 60.0
-            o.tween("dx", t, 0, 0, "linear", frm=-dist_x if style == "right" else dist_x)
-            o.tween("dx", t, dur, 0.0, "out")
-    if o.shown_at is None:
-        o.shown_at = t
+    variant = pick_entrance(sc, o, explicit_style=style)
+    apply_entrance(sc, o, t, variant, dur=dur)
 
 
 def _connect(sc, c, t, beat):
@@ -107,10 +62,16 @@ def _unit_point(sc, spec, t):
 
 
 def apply_beats(sc, beats):
-    last_t = -1.0
+    flat_beats = []
     for bi, b in enumerate(beats):
+        flat_beats.append((bi, False, b))
+        for sb in (b.get("sub_beats") or []):
+            flat_beats.append((bi, True, sb))
+
+    last_t = -1.0
+    for bi, is_sub, b in flat_beats:
         intent = b.get("intent")
-        where = f"beat {bi} ('{(b.get('text') or '')[:40]}...')"
+        where = f"beat {bi}{' sub_beat' if is_sub else ''} ('{(b.get('text') or '')[:40]}...')"
         if intent not in INTENTS:
             sc.err(f"{where}: unknown intent '{intent}'. Valid: {', '.join(INTENTS)}")
             continue
@@ -141,7 +102,7 @@ def apply_beats(sc, beats):
                 # Never zoom scenes containing a terminal
                 last_t = t
                 continue
-            zoom = float(b.get("zoom", 1.0))
+            zoom = min(1.05, max(0.95, float(b.get("zoom", 1.0))))
             focus = b.get("focus")
             fx, fy = (960.0, 540.0)
             if focus is not None:
@@ -303,8 +264,10 @@ def apply_beats(sc, beats):
                         "label": b.get("to_label"), "sub": b.get("to_sub"), "text": b.get("to_text"),
                     })
             if non_code_ids:
+                mode = resolve_emphasis_mode(intent, b)
+                dim_flag = bool(b.get("dim_others", intent == "focus" or mode == "dim_others"))
                 sc.spots.append({"t0": t, "t1": max(t + 0.7, min(end, sc.dur - 0.3)), "ids": non_code_ids,
-                                 "focus": intent == "focus", "dim_others": False})
+                                 "focus": intent == "focus", "dim_others": dim_flag, "mode": mode})
 
         elif intent == "count":
             dur = max(0.6, min(1.8, (end - t) * 0.6))
@@ -350,7 +313,9 @@ def apply_beats(sc, beats):
                             "label": b.get("to_label"), "sub": b.get("to_sub"), "text": b.get("to_text"),
                         })
                     else:
-                        sc.spots.append({"t0": t, "t1": min(t1, sc.dur - 0.25), "ids": {o.id}, "focus": False})
+                        pmode = resolve_emphasis_mode("pulse", b)
+                        sc.spots.append({"t0": t, "t1": min(t1, sc.dur - 0.25), "ids": {o.id},
+                                         "focus": False, "dim_others": bool(b.get("dim_others", False)), "mode": pmode})
 
         elif intent == "move":
             dest = b.get("to")
@@ -402,9 +367,10 @@ def apply_beats(sc, beats):
             for o in objs:
                 o.tween("xray", t, dur, amt, "inout")
 
-        if t < last_t - 1e-6:
-            sc.warn(f"{where}: starts before the previous beat")
-        last_t = t
+        if not is_sub:
+            if t < last_t - 1e-6:
+                sc.warn(f"{where}: starts before the previous beat")
+            last_t = t
 
     # sync every connector so an arrow NEVER draws before both its 'from' and 'to' objects appear
     for c in sc.objs:

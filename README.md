@@ -24,10 +24,10 @@ For the full end-to-end Antigravity agent workflow, see [`ANTIGRAVITY.md`](ANTIG
 ## Core Capabilities
 
 - **Automated Hybrid Google Flow Assets (`fetch-assets`):** Generates topic-specific `.png` hero illustrations and cutaways (`🍌 Nano Banana 2.1`), strips Gemini sparkle watermarks (`slidevid/alpha_48.b64`, 0% crop), checks MD5 hashes for duplicates, and binds them via exact manifest IDs (`"asset"` / `"bg_asset"`).
-- **Live 2D Vector Motion Graphics (`slidevid`):** Auto-cutout hero images (`remove_bg: true`), smooth entrances (`pop`, `slide_left`, `slide_right`, `slide_up`, `zoom_in`), idle motion (`float`, `breathe`, `sway`, `bg_pan`), directional `beam`s, scrolling `am`/`fm`/`sine` `wave`s, `stream` particle connectors, `card`s, `pill` badges, auto-fitting `code` blocks, rim-indicator `gauge` dials, `plot`, `stack`, `grid`, `rotor`, `vector`, `callout`, and `camera` pan/zoom.
-- **Clean 16:9 Studio Canvas:** Default `studio` palette (`#EAEFF5` soft-grey canvas, `#0F172A` slate ink), clean edge-to-edge frame (`progress_bar: false`, `topic_badge: false`), and **burned-in narration subtitles permanently disabled** (`captions: false`).
+- **Live 2D Vector Motion Graphics (`slidevid` v8.0):** Role-aware ByteByteGo motion director (`hero`, `support`, `data`, `label`, `connector`, `background` with non-repeating calm entrances), `expo_out`/`spring`/`bezier_smooth` easings, `sub_beats` inside 14–20 word sentences, distinct `highlight`/`focus`/`pulse` emphasis (`underline`, `bracket`, `tint`, `lift`, `dim_others`, `ripple`), seamless intra-chapter `cut` transitions, directional `beam`s, `wave`s, labeled `flow` packet pills, flat pastel `card`s, `pill` badges, rock-steady `1.0x` `code` blocks, `gauge`, `plot`, `stack`, `grid`, `rotor`, `vector`, and `callout`.
+- **Clean 16:9 Studio Canvas:** Default `studio` editorial paper palette (`#FAF9F6` warm white canvas, `#0F172A` slate ink, soft pastel semantic blocks), clean edge-to-edge frame (`progress_bar: false`, `topic_badge: false`), and **burned-in narration subtitles permanently disabled** (`captions: false`).
 - **4-Stage Deterministic Quality Gates (`check --stage 1..4`):** Blocks unedited scaffolds, missing PNGs, invalid `card` props/icons, burned-in captions, overlaps, 16:9 overflows, and static freezes (`> 5s`).
-- **Broadcast Audio & Video Mastering:** Procedural beat-synced SFX (`sfx.py`), pure-Python RMS pause alignment (`align --rms`), `-14 LUFS` loudness normalization, and YouTube thumbnail export (`thumbnail`).
+- **Clean Audio & Exact TTS Sync:** Clean narration with zero repetitive beat chimes (`sfx.py` allows only `-28 dB` soft air whooshes on major chapter cuts or full mute), automatic `+1.5s` end-tail safety margin, exact Kokoro chunk/word timing (`tts_generate.py` -> `words.json` + `align --words`), `-14 LUFS` loudness normalization, and YouTube thumbnail export (`thumbnail`).
 
 ## Quick Start
 
@@ -59,7 +59,7 @@ python3 -m slidevid check projects/<name> --stage 1                 # settings, 
 python3 -m slidevid check projects/<name> --stage 2                 # layout, overlap & freeze gate
 python3 -m slidevid storyboard projects/<name>                      # tiled visual review PNG
 python3 -m slidevid check projects/<name> --stage 3                 # storyboard freshness gate
-python3 -m slidevid align projects/<name> --audio voice.mp3 --rms   # pause-sync voiceover
+python3 -m slidevid align projects/<name> --audio voice.mp3 --words projects/<name>/words.json  # exact Kokoro word sync
 python3 -m slidevid render projects/<name> --draft                  # 720p24 fast preview
 python3 -m slidevid render projects/<name>                          # 1080p30 final MP4
 python3 -m slidevid check projects/<name> --stage 4                 # final render & QA gate

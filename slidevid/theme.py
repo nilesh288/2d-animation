@@ -12,10 +12,10 @@ class Theme:
         for k in ("bg", "panel", "border", "fg", "muted", "accent", "accent2", "good", "warn"):
             setattr(self, k, hexrgb(d[k]))
         self.font = d.get("font", "Inter")
-        self.dots = bool(d.get("dots", True))
-        self.look = d.get("look", "flat")           # "flat" (clean cards) or "hud" (glow lines, clipped panels, brackets)
-        self.dim = float(d.get("dim", 0.62))        # how strongly non-focused objects dim during highlight/focus
-        self.mono = d.get("mono", "DejaVu Sans Mono")
+        self.dots = bool(d.get("dots", False))
+        self.look = d.get("look", "studio")         # "studio" / "flat" (clean cards) or "hud"
+        self.dim = float(d.get("dim", 0.52))        # how strongly non-focused objects dim during highlight/focus
+        self.mono = d.get("mono", "JetBrains Mono")
 
 def load_theme(name_or_path="studio"):
     p = name_or_path

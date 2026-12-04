@@ -505,7 +505,7 @@ def _make_scene_element(sc, e):
         pfont = int(e.get("font", 23))
         if bool(e.get("auto_w", True)) and ptxt:
             from .draw import text_width
-            fname = "DejaVu Sans Mono" if e.get("mono", False) else sc.theme.font
+            fname = getattr(sc.theme, "mono", "JetBrains Mono") if e.get("mono", False) else sc.theme.font
             tw = text_width(fname, pfont, True, ptxt)
             w = max(w, min(1480.0, tw + h + 28.0))
             if tw > 480.0:

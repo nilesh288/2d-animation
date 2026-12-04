@@ -1,0 +1,794 @@
+{
+ "meta": {
+  "title": "How GPS Works",
+  "theme": "hud",
+  "fps": 30,
+  "resolution": [
+   1920,
+   1080
+  ],
+  "wpm": 150,
+  "captions": false
+ },
+ "scenes": [
+  {
+   "id": "s01",
+   "template": "title",
+   "backdrop": "space",
+   "title": "How GPS Works",
+   "subtitle": "Space, time and a little geometry",
+   "icon": "satellite",
+   "beats": [
+    {
+     "text": "Every day, your phone quietly answers one question: where am I?",
+     "intent": "highlight",
+     "target": "title",
+     "anchor_word": "answers"
+    },
+    {
+     "text": "The answer comes from space, from a clock, and from some clever geometry.",
+     "intent": "highlight",
+     "target": "subtitle",
+     "anchor_word": "space"
+    }
+   ]
+  },
+  {
+   "id": "s02",
+   "template": "scene",
+   "backdrop": "space",
+   "title": "A fleet in orbit",
+   "elements": [
+    {
+     "id": "earth",
+     "type": "earth",
+     "at": [
+      8,
+      5.2
+     ],
+     "r": 1.7,
+     "lon": -20
+    },
+    {
+     "id": "orb1",
+     "type": "orbit",
+     "center": "earth",
+     "rx": 4.3,
+     "ry": 3.1
+    },
+    {
+     "id": "orb2",
+     "type": "orbit",
+     "center": "earth",
+     "rx": 4.0,
+     "ry": 2.6,
+     "tilt": 35
+    },
+    {
+     "id": "orb3",
+     "type": "orbit",
+     "center": "earth",
+     "rx": 4.0,
+     "ry": 2.6,
+     "tilt": -35
+    },
+    {
+     "id": "s1",
+     "type": "icon",
+     "icon": "satellite",
+     "orbit": "orb1",
+     "phase": 30,
+     "size": 0.95
+    },
+    {
+     "id": "s2",
+     "type": "icon",
+     "icon": "satellite",
+     "orbit": "orb1",
+     "phase": 210,
+     "size": 0.95
+    },
+    {
+     "id": "s3",
+     "type": "icon",
+     "icon": "satellite",
+     "orbit": "orb2",
+     "phase": 120,
+     "size": 0.95
+    },
+    {
+     "id": "s4",
+     "type": "icon",
+     "icon": "satellite",
+     "orbit": "orb3",
+     "phase": 300,
+     "size": 0.95
+    },
+    {
+     "id": "s5",
+     "type": "icon",
+     "icon": "satellite",
+     "orbit": "orb2",
+     "phase": 300,
+     "size": 0.95
+    },
+    {
+     "id": "s6",
+     "type": "icon",
+     "icon": "satellite",
+     "orbit": "orb3",
+     "phase": 120,
+     "size": 0.95
+    }
+   ],
+   "beats": [
+    {
+     "text": "About twenty thousand kilometres above the Earth, a fleet of satellites is circling.",
+     "intent": "reveal",
+     "target": "earth",
+     "anchor_word": "Earth"
+    },
+    {
+     "text": "Each one follows a fixed path, called an orbit.",
+     "intent": "reveal",
+     "targets": [
+      "orb1",
+      "orb2",
+      "orb3"
+     ],
+     "anchor_word": "path"
+    },
+    {
+     "text": "Around thirty of them make up the GPS constellation, and we only see a few here.",
+     "intent": "reveal",
+     "targets": [
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6"
+     ],
+     "anchor_word": "thirty"
+    },
+    {
+     "text": "They race around the planet twice every day.",
+     "intent": "orbit",
+     "targets": [
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6"
+     ],
+     "speed": 14,
+     "anchor_word": "twice"
+    },
+    {
+     "text": "Their job is simple: broadcast where they are, and what time it is.",
+     "intent": "pulse",
+     "target": "s1",
+     "reach": 2.4,
+     "gap": 0.8,
+     "anchor_word": "broadcast"
+    }
+   ]
+  },
+  {
+   "id": "s03",
+   "template": "scene",
+   "title": "How one signal travels",
+   "elements": [
+    {
+     "id": "sat",
+     "type": "icon",
+     "icon": "satellite",
+     "at": [
+      3.2,
+      3.3
+     ],
+     "size": 1.3,
+     "label": "Satellite"
+    },
+    {
+     "id": "clock",
+     "type": "icon",
+     "icon": "clock",
+     "at": [
+      3.2,
+      6.0
+     ],
+     "size": 0.9,
+     "label": "Atomic clock"
+    },
+    {
+     "id": "phone",
+     "type": "icon",
+     "icon": "phone",
+     "at": [
+      12.8,
+      6.2
+     ],
+     "size": 1.3,
+     "label": "Your phone"
+    },
+    {
+     "id": "delay",
+     "type": "stat",
+     "at": [
+      9.2,
+      2.3
+     ],
+     "size": [
+      4,
+      1.8
+     ],
+     "value": 70,
+     "unit": "ms",
+     "label": "signal delay, roughly"
+    },
+    {
+     "id": "formula",
+     "type": "text",
+     "at": [
+      8,
+      8.1
+     ],
+     "size": [
+      13,
+      0.8
+     ],
+     "text": "distance = time delay x speed of light",
+     "font": 44,
+     "color": "fg"
+    }
+   ],
+   "connectors": [
+    {
+     "id": "beam",
+     "from": "sat",
+     "to": "phone",
+     "dashed": true,
+     "style": "accent",
+     "label": "radio signal"
+    }
+   ],
+   "beats": [
+    {
+     "text": "Take a single satellite.",
+     "intent": "reveal",
+     "target": "sat",
+     "anchor_word": "satellite"
+    },
+    {
+     "text": "Inside it is an atomic clock, keeping extremely precise time.",
+     "intent": "reveal",
+     "target": "clock",
+     "anchor_word": "clock"
+    },
+    {
+     "text": "Down on the ground is your phone, with no idea where it is.",
+     "intent": "reveal",
+     "target": "phone",
+     "anchor_word": "phone"
+    },
+    {
+     "text": "The satellite broadcasts a radio signal that carries the exact time it was sent.",
+     "intent": "pulse",
+     "target": "sat",
+     "to": "phone",
+     "speed": 4.5,
+     "gap": 1.0,
+     "anchor_word": "broadcasts"
+    },
+    {
+     "text": "That signal travels in a straight line at the speed of light.",
+     "intent": "flow",
+     "target": "beam",
+     "packet": "time sent",
+     "anchor_word": "travels"
+    },
+    {
+     "text": "Even at that speed, it takes about seventy milliseconds to arrive.",
+     "intent": "count",
+     "target": "delay",
+     "anchor_word": "seventy"
+    },
+    {
+     "text": "Your phone compares arrival time with sending time, and multiplies by the speed of light to get a distance.",
+     "intent": "reveal",
+     "target": "formula",
+     "anchor_word": "multiplies"
+    }
+   ]
+  },
+  {
+   "id": "s04",
+   "template": "scene",
+   "title": "Why one distance is not enough",
+   "elements": [
+    {
+     "id": "phone",
+     "type": "icon",
+     "icon": "phone",
+     "at": [
+      8,
+      5.8
+     ],
+     "size": 0.95,
+     "label": "You"
+    },
+    {
+     "id": "sat1",
+     "type": "icon",
+     "icon": "satellite",
+     "at": [
+      5.2,
+      4.3
+     ],
+     "size": 0.9
+    },
+    {
+     "id": "sat2",
+     "type": "icon",
+     "icon": "satellite",
+     "at": [
+      10.8,
+      4.3
+     ],
+     "size": 0.9
+    },
+    {
+     "id": "r1",
+     "type": "circle",
+     "center": "sat1",
+     "through": "phone"
+    },
+    {
+     "id": "r2",
+     "type": "circle",
+     "center": "sat2",
+     "through": "phone",
+     "style": "blue"
+    },
+    {
+     "id": "pair",
+     "type": "intersection",
+     "of": [
+      "r1",
+      "r2"
+     ]
+    }
+   ],
+   "beats": [
+    {
+     "text": "Imagine your phone is somewhere on this map, but it does not know where.",
+     "intent": "reveal",
+     "target": "phone",
+     "anchor_word": "phone"
+    },
+    {
+     "text": "A first satellite measures the distance to you.",
+     "intent": "reveal",
+     "target": "sat1",
+     "anchor_word": "first"
+    },
+    {
+     "text": "So you must be somewhere on a circle around that satellite.",
+     "intent": "grow",
+     "target": "r1",
+     "anchor_word": "circle"
+    },
+    {
+     "text": "A second satellite measures another distance.",
+     "intent": "reveal",
+     "target": "sat2",
+     "anchor_word": "second"
+    },
+    {
+     "text": "Now you must be on both circles at once.",
+     "intent": "grow",
+     "target": "r2",
+     "anchor_word": "both"
+    },
+    {
+     "text": "And that leaves just two possible places.",
+     "intent": "reveal",
+     "target": "pair",
+     "anchor_word": "two"
+    }
+   ]
+  },
+  {
+   "id": "s05",
+   "template": "scene",
+   "title": "A third satellite finds you",
+   "elements": [
+    {
+     "id": "you",
+     "type": "dot",
+     "at": [
+      8,
+      5.8
+     ],
+     "hidden": true
+    },
+    {
+     "id": "sat1",
+     "type": "icon",
+     "icon": "satellite",
+     "at": [
+      5.2,
+      4.3
+     ],
+     "size": 0.9,
+     "show": "now"
+    },
+    {
+     "id": "sat2",
+     "type": "icon",
+     "icon": "satellite",
+     "at": [
+      10.8,
+      4.3
+     ],
+     "size": 0.9,
+     "show": "now"
+    },
+    {
+     "id": "r1",
+     "type": "circle",
+     "center": "sat1",
+     "through": "you",
+     "show": "now"
+    },
+    {
+     "id": "r2",
+     "type": "circle",
+     "center": "sat2",
+     "through": "you",
+     "style": "blue",
+     "show": "now"
+    },
+    {
+     "id": "pair",
+     "type": "intersection",
+     "of": [
+      "r1",
+      "r2"
+     ],
+     "show": "now"
+    },
+    {
+     "id": "sat3",
+     "type": "icon",
+     "icon": "satellite",
+     "at": [
+      8,
+      8.1
+     ],
+     "size": 0.9
+    },
+    {
+     "id": "r3",
+     "type": "circle",
+     "center": "sat3",
+     "through": "you",
+     "style": "good"
+    },
+    {
+     "id": "fix",
+     "type": "intersection",
+     "of": [
+      "r1",
+      "r2",
+      "r3"
+     ],
+     "r": 0.2
+    },
+    {
+     "id": "pin",
+     "type": "pin",
+     "at": [
+      8,
+      5.8
+     ],
+     "label": "You are here"
+    }
+   ],
+   "beats": [
+    {
+     "text": "A third satellite settles the question.",
+     "intent": "reveal",
+     "target": "sat3",
+     "anchor_word": "third"
+    },
+    {
+     "text": "Its circle passes through only one of those two places.",
+     "intent": "grow",
+     "target": "r3",
+     "anchor_word": "circle"
+    },
+    {
+     "text": "All three circles meet at exactly one point.",
+     "intent": "reveal",
+     "target": "fix",
+     "anchor_word": "exactly"
+    },
+    {
+     "text": "That point is your position.",
+     "intent": "reveal",
+     "target": "pin",
+     "anchor_word": "position"
+    },
+    {
+     "text": "Real receivers repeat this calculation every second, to within a few metres.",
+     "intent": "camera",
+     "zoom": 1.7,
+     "focus": "pin",
+     "anchor_word": "second"
+    }
+   ]
+  },
+  {
+   "id": "s06",
+   "template": "scene",
+   "backdrop": "space",
+   "title": "In the real world",
+   "elements": [
+    {
+     "id": "earth",
+     "type": "earth",
+     "at": [
+      8,
+      5.6
+     ],
+     "r": 1.6,
+     "lon": -20
+    },
+    {
+     "id": "rx",
+     "type": "pin",
+     "around": {
+      "of": "earth",
+      "angle": 90,
+      "dist": "surface"
+     },
+     "size": 0.85,
+     "label": "Receiver"
+    },
+    {
+     "id": "sA",
+     "type": "icon",
+     "icon": "satellite",
+     "at": [
+      3.4,
+      4.0
+     ],
+     "size": 0.85,
+     "label": "1"
+    },
+    {
+     "id": "sB",
+     "type": "icon",
+     "icon": "satellite",
+     "at": [
+      12.6,
+      4.0
+     ],
+     "size": 0.85,
+     "label": "2"
+    },
+    {
+     "id": "sC",
+     "type": "icon",
+     "icon": "satellite",
+     "at": [
+      5.6,
+      2.4
+     ],
+     "size": 0.85,
+     "label": "3"
+    },
+    {
+     "id": "sD",
+     "type": "icon",
+     "icon": "satellite",
+     "at": [
+      10.8,
+      2.2
+     ],
+     "size": 0.85,
+     "label": "4"
+    }
+   ],
+   "connectors": [
+    {
+     "id": "bA",
+     "from": "sA",
+     "to": "rx",
+     "dashed": true
+    },
+    {
+     "id": "bB",
+     "from": "sB",
+     "to": "rx",
+     "dashed": true
+    },
+    {
+     "id": "bC",
+     "from": "sC",
+     "to": "rx",
+     "dashed": true
+    },
+    {
+     "id": "bD",
+     "from": "sD",
+     "to": "rx",
+     "dashed": true,
+     "style": "accent"
+    }
+   ],
+   "beats": [
+    {
+     "text": "In the real world, you are standing on a ball, not a flat map.",
+     "intent": "reveal",
+     "target": "earth",
+     "anchor_word": "ball"
+    },
+    {
+     "text": "Your receiver sits somewhere on its surface.",
+     "intent": "reveal",
+     "target": "rx",
+     "anchor_word": "receiver"
+    },
+    {
+     "text": "Three satellites above you are in view.",
+     "intent": "reveal",
+     "targets": [
+      "sA",
+      "sB",
+      "sC"
+     ],
+     "anchor_word": "three"
+    },
+    {
+     "text": "Each one measures its distance to your receiver.",
+     "intent": "connect",
+     "targets": [
+      "bA",
+      "bB",
+      "bC"
+     ],
+     "anchor_word": "measures"
+    },
+    {
+     "text": "Each measurement becomes a sphere of possible positions, and three spheres meet at only a couple of points.",
+     "intent": "pulse",
+     "targets": [
+      "sA",
+      "sB",
+      "sC"
+     ],
+     "to": "rx",
+     "speed": 3.5,
+     "gap": 0.9,
+     "anchor_word": "sphere"
+    },
+    {
+     "text": "But a fourth satellite is needed too, and the reason is the clock.",
+     "intent": "reveal",
+     "targets": [
+      "sD",
+      "bD"
+     ],
+     "anchor_word": "fourth"
+    }
+   ]
+  },
+  {
+   "id": "s07",
+   "template": "scene",
+   "title": "The clock problem",
+   "elements": [
+    {
+     "id": "phone",
+     "type": "icon",
+     "icon": "phone",
+     "at": [
+      3.0,
+      4.5
+     ],
+     "size": 1.4,
+     "label": "Phone clock: cheap"
+    },
+    {
+     "id": "err",
+     "type": "stat",
+     "at": [
+      9.6,
+      4.0
+     ],
+     "size": [
+      6,
+      2.8
+     ],
+     "value": 300,
+     "unit": "m",
+     "label": "error from one microsecond of clock drift"
+    },
+    {
+     "id": "fix",
+     "type": "text",
+     "at": [
+      8,
+      7.5
+     ],
+     "size": [
+      14,
+      0.9
+     ],
+     "text": "4 satellites = x, y, z and time",
+     "font": 48
+    }
+   ],
+   "beats": [
+    {
+     "text": "Your phone has a cheap clock, nothing like the atomic clocks in the satellites.",
+     "intent": "reveal",
+     "target": "phone",
+     "anchor_word": "cheap"
+    },
+    {
+     "text": "And light travels about three hundred metres in a single microsecond.",
+     "intent": "count",
+     "target": "err",
+     "anchor_word": "three"
+    },
+    {
+     "text": "So even a tiny clock error would put you hundreds of metres off.",
+     "intent": "highlight",
+     "target": "err",
+     "anchor_word": "hundreds"
+    },
+    {
+     "text": "With a fourth satellite, the receiver solves for the time error as well as your position.",
+     "intent": "reveal",
+     "target": "fix",
+     "anchor_word": "fourth"
+    }
+   ]
+  },
+  {
+   "id": "s08",
+   "template": "takeaway",
+   "headline": "GPS in one minute",
+   "points": [
+    "Satellites broadcast their position and the time",
+    "Signal delay x speed of light = distance",
+    "Three distances find you; a fourth fixes the clock"
+   ],
+   "beats": [
+    {
+     "text": "Remember, satellites broadcast their position and the exact time.",
+     "intent": "step"
+    },
+    {
+     "text": "Your phone turns the signal delay into a distance.",
+     "intent": "step"
+    },
+    {
+     "text": "Three distances find you, and a fourth fixes the clock.",
+     "intent": "step"
+    },
+    {
+     "text": "In short, GPS turns time delays into distances, and distances into a position.",
+     "intent": "summarize",
+     "takeaway": "GPS turns time delays into distances, and distances into a position.",
+     "anchor_word": "turns"
+    }
+   ]
+  }
+ ]
+}

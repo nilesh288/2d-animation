@@ -1,0 +1,3 @@
+# Core needs only system packages (see setup_pi.sh): python3-cairo, ffmpeg.
+# Optional, for --whisper alignment:
+faster-whisper

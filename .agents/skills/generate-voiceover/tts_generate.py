@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Offline Kokoro-82M TTS voiceover generator for Explainer2D."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from kokoro_onnx import Kokoro
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_CONFIG_PATH = REPO_ROOT / ".agents" / "voice_config.json"
+MAX_CHUNK_CHARS = 380
+
+
+def _resolve_repo_path(path_value: str) -> Path:
+    """Resolve config paths relative to the repository root when not absolute."""
+    path = Path(path_value)
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
+def _split_long_sentence(sentence: str, max_chars: int) -> list[str]:
+    """Split an oversized sentence along clause boundaries or spaces."""
+    parts = re.split(r"(?<=[,;:])\s+", sentence)
+    chunks: list[str] = []
+    current = ""
+    for part in parts:
+        candidate = f"{current} {part}".strip() if current else part
+        if len(candidate) <= max_chars:
+            current = candidate
+            continue
+        if current:
+            chunks.append(current)
+            current = ""
+        if len(part) <= max_chars:
+            current = part
+            continue
+        words = part.split()
+        word_buf = ""
+        for word in words:
+            next_buf = f"{word_buf} {word}".strip() if word_buf else word
+            if len(next_buf) <= max_chars:
+                word_buf = next_buf
+            else:
+                if word_buf:
+                    chunks.append(word_buf)
+                word_buf = word
+        if word_buf:
+            current = word_buf
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def split_into_chunks(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
+    """Split narration text cleanly on sentence boundaries up to max_chars."""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
+    chunks: list[str] = []
+
+    for paragraph in paragraphs:
+        normalized = re.sub(r"\s+", " ", paragraph).strip()
+        sentences = [
+            s.strip()
+            for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?][\"'”’\)]))\s+", normalized)
+            if s.strip()
+        ]
+        current = ""
+        for sentence in sentences:
+            if len(sentence) > max_chars:
+                if current:
+                    chunks.append(current)
+                    current = ""
+                chunks.extend(_split_long_sentence(sentence, max_chars))
+                continue
+
+            candidate = f"{current} {sentence}".strip() if current else sentence
+            if len(candidate) <= max_chars:
+                current = candidate
+            else:
+                if current:
+                    chunks.append(current)
+                current = sentence
+        if current:
+            chunks.append(current)
+
+    return chunks
+
+
+def load_voice_config(config_path: Path) -> dict:
+    """Load and validate the voice configuration JSON."""
+    if not config_path.is_file():
+        raise FileNotFoundError(f"Voice config not found: {config_path}")
+    with config_path.open("r", encoding="utf-8") as fh:
+        cfg = json.load(fh)
+    if not cfg.get("voice_blend"):
+        raise ValueError("voice_config.json must define a non-empty 'voice_blend' mapping.")
+    return cfg
+
+
+def synthesize_to_mp3(script_path: Path, output_mp3: Path, config_path: Path) -> None:
+    """Synthesize plain-text narration into a 192 kbps MP3 file."""
+    if not script_path.is_file():
+        raise FileNotFoundError(f"Script file not found: {script_path}")
+
+    text = script_path.read_text(encoding="utf-8").strip()
+    chunks = split_into_chunks(text)
+    if not chunks:
+        raise ValueError(f"Script file is empty: {script_path}")
+
+    cfg = load_voice_config(config_path)
+    model_path = _resolve_repo_path(cfg["model_path"])
+    voices_path = _resolve_repo_path(cfg["voices_path"])
+    lang = cfg.get("lang", "en-us")
+    speed = float(cfg.get("speed", 0.98))
+    pause_seconds = float(cfg.get("pause_seconds", 0.25))
+
+    start_time = time.perf_counter()
+    kokoro = Kokoro(str(model_path), str(voices_path))
+    blended_voice = sum(
+        kokoro.get_voice_style(name) * float(weight)
+        for name, weight in cfg["voice_blend"].items()
+    )
+
+    audio_segments: list[np.ndarray] = []
+    sample_rate: int | None = None
+
+    for idx, chunk in enumerate(chunks):
+        samples, sr = kokoro.create(chunk, voice=blended_voice, speed=speed, lang=lang)
+        if sample_rate is None:
+            sample_rate = int(sr)
+        elif int(sr) != sample_rate:
+            raise RuntimeError(f"Sample rate mismatch: expected {sample_rate}, got {sr}")
+
+        audio_segments.append(np.asarray(samples, dtype=np.float32))
+        if idx < len(chunks) - 1 and pause_seconds > 0:
+            pause_samples = int(round(sample_rate * pause_seconds))
+            if pause_samples > 0:
+                audio_segments.append(np.zeros(pause_samples, dtype=np.float32))
+
+    assert sample_rate is not None
+    combined_audio = np.concatenate(audio_segments)
+    output_mp3.parent.mkdir(parents=True, exist_ok=True)
+
+    tmp_wav_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp_wav:
+            tmp_wav_path = tmp_wav.name
+        sf.write(tmp_wav_path, combined_audio, sample_rate)
+
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                tmp_wav_path,
+                "-codec:a",
+                "libmp3lame",
+                "-b:a",
+                "192k",
+                str(output_mp3),
+            ],
+            check=True,
+        )
+    finally:
+        if tmp_wav_path and os.path.exists(tmp_wav_path):
+            os.remove(tmp_wav_path)
+
+    elapsed = time.perf_counter() - start_time
+    audio_duration = len(combined_audio) / sample_rate
+    print(
+        f"Synthesized {len(chunks)} chunk(s) -> {output_mp3} "
+        f"(audio={audio_duration:.2f}s, synth_time={elapsed:.2f}s)"
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Generate MP3 voiceover using Kokoro-82M.")
+    parser.add_argument(
+        "script_path",
+        nargs="?",
+        default="script.txt",
+        help="Input plain-text narration script (default: script.txt)",
+    )
+    parser.add_argument(
+        "output_mp3",
+        nargs="?",
+        default="voiceover.mp3",
+        help="Output MP3 path (default: voiceover.mp3)",
+    )
+    parser.add_argument(
+        "--config",
+        default=str(DEFAULT_CONFIG_PATH),
+        help=f"Path to voice_config.json (default: {DEFAULT_CONFIG_PATH})",
+    )
+    args = parser.parse_args()
+
+    try:
+        synthesize_to_mp3(Path(args.script_path), Path(args.output_mp3), Path(args.config))
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

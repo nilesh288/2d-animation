@@ -1,0 +1,400 @@
+{
+  "meta": {
+    "title": "How an Operating System Kernel Works",
+    "theme": "dark",
+    "fps": 30,
+    "resolution": [
+      1920,
+      1080
+    ],
+    "wpm": 150,
+    "captions": false
+  },
+  "scenes": [
+    {
+      "id": "s01",
+      "template": "title",
+      "title": "How the Kernel Works",
+      "subtitle": "The core of every operating system",
+      "icon": "chip",
+      "beats": [
+        {
+          "text": "Every time you open an app, something invisible is deciding how it runs.",
+          "intent": "highlight",
+          "target": "title",
+          "anchor_word": "invisible"
+        },
+        {
+          "text": "That something is the kernel, and in the next few minutes you will see exactly what it does.",
+          "intent": "highlight",
+          "target": "subtitle",
+          "anchor_word": "kernel"
+        }
+      ]
+    },
+    {
+      "id": "s02",
+      "template": "diagram",
+      "title": "Where the kernel sits",
+      "elements": [
+        {
+          "id": "apps",
+          "type": "box",
+          "label": "Your apps",
+          "sub": "browser, games, editor",
+          "icon": "monitor",
+          "at": [
+            1.8,
+            3
+          ],
+          "size": [
+            3.0,
+            1.7
+          ]
+        },
+        {
+          "id": "kernel",
+          "type": "box",
+          "label": "Kernel",
+          "sub": "the referee",
+          "icon": "gear",
+          "at": [
+            6,
+            3
+          ],
+          "size": [
+            3.0,
+            1.7
+          ],
+          "style": "hero"
+        },
+        {
+          "id": "hw",
+          "type": "box",
+          "label": "Hardware",
+          "sub": "CPU, memory, disk",
+          "icon": "chip",
+          "at": [
+            10.2,
+            3
+          ],
+          "size": [
+            3.0,
+            1.7
+          ]
+        },
+        {
+          "id": "note",
+          "type": "text",
+          "text": "Apps never touch the hardware directly",
+          "at": [
+            6,
+            5.1
+          ],
+          "size": [
+            8,
+            0.7
+          ],
+          "font": 38,
+          "color": "muted"
+        }
+      ],
+      "connectors": [
+        {
+          "id": "sys",
+          "from": "apps",
+          "to": "kernel",
+          "label": "syscall"
+        },
+        {
+          "id": "drv",
+          "from": "kernel",
+          "to": "hw",
+          "label": "drivers"
+        }
+      ],
+      "beats": [
+        {
+          "text": "On the left are your apps, like a browser or a game.",
+          "intent": "reveal",
+          "target": "apps",
+          "anchor_word": "apps"
+        },
+        {
+          "text": "On the right is the raw hardware: the processor, the memory and the disk.",
+          "intent": "reveal",
+          "target": "hw",
+          "anchor_word": "hardware"
+        },
+        {
+          "text": "Sitting between them is the kernel, the core of the operating system.",
+          "intent": "reveal",
+          "target": "kernel",
+          "anchor_word": "kernel",
+          "style": "pop"
+        },
+        {
+          "text": "When an app needs something, it sends a request called a system call.",
+          "intent": "connect",
+          "target": "sys",
+          "anchor_word": "system"
+        },
+        {
+          "text": "For example, an app asks to open a file.",
+          "intent": "flow",
+          "target": "sys",
+          "packet": "open file",
+          "anchor_word": "open"
+        },
+        {
+          "text": "The kernel then talks to the hardware through small programs called drivers.",
+          "intent": "connect",
+          "target": "drv",
+          "anchor_word": "drivers"
+        },
+        {
+          "text": "So the kernel decides who gets what, and when.",
+          "intent": "focus",
+          "target": "kernel",
+          "anchor_word": "decides"
+        },
+        {
+          "text": "That is why apps never touch the hardware directly.",
+          "intent": "reveal",
+          "target": "note",
+          "anchor_word": "never"
+        }
+      ]
+    },
+    {
+      "id": "s03",
+      "template": "list",
+      "title": "What the kernel manages",
+      "numbered": true,
+      "items": [
+        {
+          "text": "Processes",
+          "sub": "who runs, and for how long"
+        },
+        {
+          "text": "Memory",
+          "sub": "who owns which bytes"
+        },
+        {
+          "text": "Devices",
+          "sub": "keyboard, disk, network"
+        },
+        {
+          "text": "Files",
+          "sub": "names, folders, permissions"
+        }
+      ],
+      "beats": [
+        {
+          "text": "First, it manages processes, deciding which program runs and for how long.",
+          "intent": "step"
+        },
+        {
+          "text": "Second, it manages memory, making sure each program only sees its own bytes.",
+          "intent": "step"
+        },
+        {
+          "text": "Third, it manages devices, from the keyboard to the network card.",
+          "intent": "step"
+        },
+        {
+          "text": "And finally, it manages files, keeping track of names, folders and permissions.",
+          "intent": "step"
+        }
+      ]
+    },
+    {
+      "id": "s04",
+      "template": "compare",
+      "title": "Two modes, two levels of trust",
+      "left": {
+        "title": "User mode",
+        "items": [
+          "Your apps run here",
+          "Limited access to hardware",
+          "A crash stays contained"
+        ]
+      },
+      "right": {
+        "title": "Kernel mode",
+        "items": [
+          "The kernel runs here",
+          "Full access to hardware",
+          "A crash can take down everything"
+        ]
+      },
+      "beats": [
+        {
+          "text": "The processor runs code in two modes. Apps run in user mode, while the kernel runs in kernel mode.",
+          "intent": "compare",
+          "target": "0",
+          "anchor_word": "two"
+        },
+        {
+          "text": "In user mode an app has limited access to hardware.",
+          "intent": "compare",
+          "target": "1",
+          "anchor_word": "limited"
+        },
+        {
+          "text": "That means if an app crashes, the damage stays contained.",
+          "intent": "compare",
+          "target": "2",
+          "anchor_word": "crashes"
+        },
+        {
+          "text": "Kernel mode is different, because a crash there can take the whole system down, so that code is written with great care.",
+          "intent": "highlight",
+          "target": "right",
+          "anchor_word": "different"
+        }
+      ]
+    },
+    {
+      "id": "s05",
+      "template": "diagram",
+      "title": "A very large piece of software",
+      "elements": [
+        {
+          "id": "linux",
+          "type": "icon",
+          "icon": "terminal",
+          "label": "The Linux kernel",
+          "at": [
+            3.2,
+            3
+          ],
+          "size": [
+            1.6,
+            1.6
+          ]
+        },
+        {
+          "id": "lines",
+          "type": "stat",
+          "value": 30,
+          "unit": "million lines",
+          "label": "of source code, and growing",
+          "at": [
+            8,
+            3
+          ],
+          "size": [
+            6,
+            2.4
+          ]
+        }
+      ],
+      "beats": [
+        {
+          "text": "Take the Linux kernel as an example.",
+          "intent": "reveal",
+          "target": "linux",
+          "anchor_word": "linux"
+        },
+        {
+          "text": "It is over thirty million lines of source code, and it keeps growing.",
+          "intent": "count",
+          "target": "lines",
+          "anchor_word": "thirty"
+        }
+      ]
+    },
+    {
+      "id": "s06",
+      "template": "chart",
+      "title": "Example: one second of processor time",
+      "unit": "%",
+      "bars": [
+        {
+          "label": "Browser",
+          "value": 40
+        },
+        {
+          "label": "Music",
+          "value": 20
+        },
+        {
+          "label": "Editor",
+          "value": 25
+        },
+        {
+          "label": "Updater",
+          "value": 15
+        }
+      ],
+      "beats": [
+        {
+          "text": "Because many programs want the processor at once, the kernel slices time between them. Here is one example.",
+          "intent": "count",
+          "target": "0",
+          "anchor_word": "example"
+        },
+        {
+          "text": "The music player needs only a small share.",
+          "intent": "count",
+          "target": "1",
+          "anchor_word": "music"
+        },
+        {
+          "text": "The editor gets a medium slice.",
+          "intent": "count",
+          "target": "2",
+          "anchor_word": "editor"
+        },
+        {
+          "text": "And a background updater gets whatever is left.",
+          "intent": "count",
+          "target": "3",
+          "anchor_word": "updater"
+        },
+        {
+          "text": "This job is called scheduling, and it happens thousands of times every second.",
+          "intent": "highlight",
+          "targets": [
+            "0",
+            "1",
+            "2",
+            "3"
+          ],
+          "anchor_word": "scheduling"
+        }
+      ]
+    },
+    {
+      "id": "s07",
+      "template": "takeaway",
+      "headline": "The kernel in one minute",
+      "points": [
+        "Apps ask, the kernel decides",
+        "It manages processes, memory, devices and files",
+        "Two modes stop one crash from breaking everything"
+      ],
+      "beats": [
+        {
+          "text": "Remember, apps ask and the kernel decides.",
+          "intent": "step"
+        },
+        {
+          "text": "It manages processes, memory, devices and files.",
+          "intent": "step"
+        },
+        {
+          "text": "And two modes stop a single crash from breaking everything.",
+          "intent": "step"
+        },
+        {
+          "text": "In short, the kernel is the referee between your apps and your hardware.",
+          "intent": "summarize",
+          "takeaway": "The kernel is the referee between your apps and your hardware.",
+          "anchor_word": "referee"
+        }
+      ]
+    }
+  ]
+}

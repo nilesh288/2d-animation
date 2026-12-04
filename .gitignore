@@ -1,0 +1,10 @@
+.venv_tts/
+.agents/models/
+Audio_setup/.venv_tts/
+Audio_setup/models/
+Audio_setup/test_voiceover.mp3
+projects/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store

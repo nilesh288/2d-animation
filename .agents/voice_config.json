@@ -1,0 +1,11 @@
+{
+  "model_path": "Audio_setup/models/kokoro/kokoro-v1.0.int8.onnx",
+  "voices_path": "Audio_setup/models/kokoro/voices-v1.0.bin",
+  "voice_blend": {
+    "am_michael": 0.70,
+    "am_fenrir": 0.30
+  },
+  "lang": "en-us",
+  "speed": 1.10,
+  "pause_seconds": 0.25
+}

@@ -1,7 +1,9 @@
 {
  "meta": {
   "title": "How GPS Works",
-  "theme": "hud",
+  "theme": "studio",
+  "topic_badge": false,
+  "progress_bar": false,
   "fps": 30,
   "resolution": [
    1920,

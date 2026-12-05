@@ -81,12 +81,49 @@ def check_stage_3(project_dir):
     pdir = Path(project_dir)
     name = pdir.resolve().name
     sb = pdir / "out" / f"{name}_storyboard.png"
-    sc = pdir / "scenes.json"
+    scenes_path = pdir / "scenes.json"
+    timeline_path = pdir / "timeline.json"
+    manifest_path = pdir / "assets_manifest.json"
     issues = []
     if not sb.is_file():
         issues.append(f"Storyboard missing ({sb}). Run: python3 -m slidevid storyboard {project_dir}")
-    elif sc.is_file() and sb.stat().st_mtime < sc.stat().st_mtime - 1.0:
-        issues.append("Storyboard PNG is older than scenes.json - re-run `storyboard` and inspect after your latest edit")
+        return _print_stage(3, "Visual Storyboard Review Gate", False, issues)
+
+    # A storyboard is stale when any source that can change its rendered frames is newer.
+    source_paths = [p for p in (scenes_path, timeline_path, manifest_path) if p.is_file()]
+    for folder in (pdir / "assets", pdir / "props", Path(__file__).resolve().parent / "custom_props"):
+        if folder.is_dir():
+            source_paths.extend(p for p in folder.rglob("*") if p.is_file())
+    try:
+        spec = json.loads(scenes_path.read_text(encoding="utf-8"))
+        set_project_dir(project_dir)
+        from .assets_plan import resolve_asset_path, resolve_manifest_asset
+        for scene in spec.get("scenes", []):
+            bg = scene.get("bg_image")
+            if not bg and scene.get("bg_asset"):
+                bg, _, _ = resolve_manifest_asset(scene.get("bg_asset"))
+            if bg:
+                resolved = resolve_asset_path(bg)
+                if resolved:
+                    source_paths.append(Path(resolved))
+            for element in scene.get("elements", []):
+                if element.get("type") != "image":
+                    continue
+                src = element.get("src", "")
+                if not src and element.get("asset"):
+                    src, _, _ = resolve_manifest_asset(element.get("asset"))
+                resolved = resolve_asset_path(src)
+                if resolved:
+                    source_paths.append(Path(resolved))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        issues.append(f"Could not verify storyboard inputs: {exc}")
+
+    newest_source = max((p.stat().st_mtime for p in source_paths if p.exists()), default=0.0)
+    if newest_source and sb.stat().st_mtime < newest_source - 1.0:
+        issues.append(
+            "Storyboard is older than scenes.json, timeline.json, asset manifest, or a referenced image. "
+            "Re-run slidevid storyboard and inspect the new PNG."
+        )
     return _print_stage(3, "Visual Storyboard Review Gate", len(issues) == 0, issues)
 
 
@@ -94,20 +131,70 @@ def check_stage_4(project_dir):
     pdir = Path(project_dir)
     name = pdir.resolve().name
     mp4 = pdir / "out" / f"{name}.mp4"
-    mp4_d = pdir / "out" / f"{name}_draft.mp4"
-    target = mp4 if mp4.is_file() else (mp4_d if mp4_d.is_file() else None)
     issues = []
-    if target is None:
-        issues.append(f"Rendered video not found in {pdir / 'out'} - run `render` first")
+    if not mp4.is_file():
+        issues.append(
+            f"Final render not found ({mp4}). Draft MP4s are previews and cannot pass Stage 4."
+        )
     else:
-        qa = run_qa(str(target))
+        source_paths = [
+            p for p in (
+                pdir / "scenes.json",
+                pdir / "timeline.json",
+                pdir / "assets_manifest.json",
+            ) if p.is_file()
+        ]
+        for folder in (pdir / "assets", pdir / "props", Path(__file__).resolve().parent / "custom_props"):
+            if folder.is_dir():
+                source_paths.extend(p for p in folder.rglob("*") if p.is_file())
+        try:
+            spec_for_freshness, _ = load_spec(str(pdir))
+            theme_name = spec_for_freshness.get("meta", {}).get("theme", "studio")
+            theme_path = Path(__file__).resolve().parent / "themes" / f"{theme_name}.json"
+            if theme_path.is_file():
+                source_paths.append(theme_path)
+        except (OSError, ValueError, TypeError):
+            pass
+        newest_source = max((p.stat().st_mtime for p in source_paths if p.exists()), default=0.0)
+        if newest_source and mp4.stat().st_mtime < newest_source - 1.0:
+            issues.append("Final MP4 is older than one or more project inputs; rerun the final render before Stage 4.")
+        qa = run_qa(str(mp4))
         if not qa.get("ok"):
             issues.append(qa.get("error", "QA failed"))
         else:
             if qa["black_segments"]:
                 issues.append(f"Detected {len(qa['black_segments'])} black/blank frame gap(s)")
-            for w in qa.get("warnings", []):
-                issues.append(f"QA WARNING: {w}")
+            for warning in qa.get("warnings", []):
+                issues.append(f"QA WARNING: {warning}")
+
+            try:
+                spec, _ = load_spec(str(pdir))
+                meta = spec.get("meta", {})
+                expected = meta.get("resolution", [1920, 1080])
+                if isinstance(expected, (list, tuple)) and len(expected) == 2:
+                    expected_resolution = f"{int(expected[0])}x{int(expected[1])}"
+                    if qa.get("resolution") != expected_resolution:
+                        issues.append(
+                            f"Output resolution is {qa.get('resolution')}; expected {expected_resolution} from scenes.json"
+                        )
+                expected_fps = float(meta.get("fps", 30))
+                rate = str(qa.get("frame_rate") or "")
+                try:
+                    if "/" in rate:
+                        numerator, denominator = rate.split("/", 1)
+                        actual_fps = float(numerator) / float(denominator)
+                    else:
+                        actual_fps = float(rate)
+                except (TypeError, ValueError, ZeroDivisionError):
+                    actual_fps = None
+                if actual_fps is None:
+                    issues.append("Could not verify the output frame rate")
+                elif abs(actual_fps - expected_fps) > 0.05:
+                    issues.append(
+                        f"Output frame rate is {actual_fps:g} fps; expected {expected_fps:g} fps from scenes.json"
+                    )
+            except (OSError, ValueError, TypeError) as exc:
+                issues.append(f"Could not verify expected render settings: {exc}")
     return _print_stage(4, "Final Render & Broadcast QA", len(issues) == 0, issues)
 
 

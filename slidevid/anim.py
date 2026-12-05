@@ -1,5 +1,6 @@
 """Easing and interpolation curves for calm editorial 2D motion."""
 import math
+import zlib
 
 
 def clamp(x, a=0.0, b=1.0):
@@ -106,3 +107,8 @@ EASE = {
 
 def ease(name, x):
     return EASE.get(name, EASE['out'])(clamp(x))
+
+
+def stable_id_hash(value):
+    """Return a process-independent 32-bit hash for deterministic animation variation."""
+    return zlib.crc32(str(value).encode("utf-8")) & 0xFFFFFFFF

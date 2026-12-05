@@ -254,7 +254,9 @@ def synthesize_to_mp3(
     if words_out is not None:
         words_out.parent.mkdir(parents=True, exist_ok=True)
         payload = {
-            "source": "kokoro-chunks",
+            "source": "kokoro-chunk-estimate",
+            "timing_method": "weighted_estimate_within_synthesized_chunk",
+            "word_timestamps_exact": False,
             "sample_rate": sample_rate,
             "duration": round(audio_duration, 4),
             "chunks": chunk_records,
@@ -290,7 +292,7 @@ def main() -> int:
     parser.add_argument(
         "--words-out",
         default="",
-        help="Optional output path for exact chunk/word timing JSON (default: <output_dir>/words.json)",
+        help="Optional output path for estimated word-level timing JSON (default: <output_dir>/words.json)",
     )
     parser.add_argument(
         "--no-words",

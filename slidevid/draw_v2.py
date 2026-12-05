@@ -4,14 +4,14 @@ _IMG_BUFS = []
 Adds 10 topic-agnostic engineering/motion primitives:
   group, stack, grid, plot, gauge, callout, code, rotor, vector, image
 Plus:
-  - 26 new vector icons across AI/ML, Hardware, Energy, Mechanics, Security (46 total)
+  - 26 extended/reworked icon definitions across AI/ML, Hardware, Energy, Mechanics, Security (44 unique icons total)
   - Documentary chapter progress bar (`draw_progress_bar`)
 """
 import math
 import os
 from functools import lru_cache
 import cairo
-from .anim import clamp, ease
+from .anim import clamp, ease, stable_id_hash
 from .draw import (
     DRAW, ICONS, setc, mix, rrect, fit, put_lines, color_of, pastel_palette,
     draw_emphasis_overlay, glow_stroke, _begin, _glow_rr, card, text_width, set_font, poly_at, arrowhead,
@@ -843,11 +843,11 @@ def draw_image(ctx, th, o, v):
     # Smooth idle breathing, gentle sway, and active focus/highlight lift
     live_sc = 1.0
     if d.get("breathe"):
-        live_sc *= 1.0 + 0.024 * math.sin(v.t * 2.1 + (hash(o.id) % 7))
+        live_sc *= 1.0 + 0.024 * math.sin(v.t * 2.1 + (stable_id_hash(o.id) % 7))
     if live_sc != 1.0:
         ctx.scale(live_sc, live_sc)
     if d.get("sway"):
-        ctx.rotate(math.radians(1.6 * math.sin(v.t * 1.65 + (hash(o.id) % 7))))
+        ctx.rotate(math.radians(1.6 * math.sin(v.t * 1.65 + (stable_id_hash(o.id) % 7))))
     if path and os.path.isfile(path):
         try:
             surf = _load_image_surface(os.path.abspath(path), bool(d.get("remove_bg", False)))

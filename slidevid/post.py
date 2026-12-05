@@ -4,6 +4,7 @@
 - Automated FFmpeg QA (`run_qa`: duration, blackdetect, ebur128 loudness)
 - Broadcast -14 LUFS audio mastering & music ducking filter builder (`build_audio_cmd`)
 """
+import json
 import math
 import os
 import re
@@ -14,14 +15,11 @@ from .draw import make_background, setc, rrect, fit, put_lines
 
 
 def _srt_ts(sec):
-    sec = max(0.0, float(sec))
-    h = int(sec // 3600)
-    m = int((sec % 3600) // 60)
-    s = int(sec % 60)
-    ms = int(round((sec - math.floor(sec)) * 1000.0))
-    if ms >= 1000:
-        s += 1
-        ms -= 1000
+    """Format seconds as SRT time, correctly carrying rounded milliseconds."""
+    total_ms = max(0, int(round(float(sec) * 1000.0)))
+    total_seconds, ms = divmod(total_ms, 1000)
+    h, rem = divmod(total_seconds, 3600)
+    m, s = divmod(rem, 60)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
@@ -66,8 +64,11 @@ def render_storyboard(spec, tl, project_dir, out_png=None, max_shots=9):
     if not tl_scenes:
         raise ValueError("timeline has no scenes")
     n_tot = len(tl_scenes)
+    max_shots = max(1, int(max_shots))
     if n_tot <= max_shots:
         picked = tl_scenes
+    elif max_shots == 1:
+        picked = [tl_scenes[0]]
     else:
         idxs = sorted({round(i * (n_tot - 1) / (max_shots - 1)) for i in range(max_shots)})
         picked = [tl_scenes[i] for i in idxs]
@@ -137,51 +138,103 @@ def render_storyboard(spec, tl, project_dir, out_png=None, max_shots=9):
 
 
 def run_qa(video_path):
-    """Runs FFprobe + FFmpeg blackdetect + ebur128 loudness check on a rendered MP4."""
+    """Run fail-closed FFprobe/FFmpeg checks and return machine-readable render QA."""
     if not os.path.isfile(video_path):
         return {"ok": False, "error": f"file not found: {video_path}"}
-    info = {"ok": True, "path": video_path, "warnings": []}
-    # 1. ffprobe stream info
-    pr = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height",
-         "-of", "default=noprint_wrappers=1", video_path],
+
+    info = {
+        "ok": True, "path": video_path, "warnings": [],
+        "black_segments": [], "lufs": None, "true_peak": None,
+        "has_audio": False, "duration": 0.0, "resolution": "unknown",
+    }
+    probe = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries",
+            "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate",
+            "-of", "json", video_path,
+        ],
         capture_output=True, text=True,
     )
-    dur_m = re.search(r"duration=([0-9.]+)", pr.stdout)
-    w_m = re.search(r"width=(\d+)", pr.stdout)
-    h_m = re.search(r"height=(\d+)", pr.stdout)
-    info["duration"] = float(dur_m.group(1)) if dur_m else 0.0
-    info["resolution"] = f"{w_m.group(1)}x{h_m.group(1)}" if (w_m and h_m) else "unknown"
-    info["has_audio"] = "codec_type=audio" in pr.stdout
+    if probe.returncode != 0:
+        return {"ok": False, "error": "ffprobe failed: " + (probe.stderr.strip() or "unknown error")}
+    try:
+        payload = json.loads(probe.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        return {"ok": False, "error": f"ffprobe returned invalid JSON: {exc}"}
 
-    # 2. blackdetect for accidental blank/black frames (>0.45s)
-    bd = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-i", video_path, "-vf", "blackdetect=d=0.45:pix_th=0.08", "-an", "-f", "null", "-"],
+    streams = payload.get("streams") or []
+    video = next((st for st in streams if st.get("codec_type") == "video"), None)
+    audio = next((st for st in streams if st.get("codec_type") == "audio"), None)
+    if video is None:
+        return {"ok": False, "error": "render has no video stream"}
+    try:
+        info["duration"] = float((payload.get("format") or {}).get("duration") or 0.0)
+    except (TypeError, ValueError):
+        info["duration"] = 0.0
+    if info["duration"] <= 0.0:
+        info["ok"] = False
+        info["warnings"].append("video duration is missing or zero")
+    if video.get("width") and video.get("height"):
+        info["resolution"] = f"{video['width']}x{video['height']}"
+    info["video_codec"] = video.get("codec_name")
+    info["frame_rate"] = video.get("r_frame_rate")
+    info["has_audio"] = audio is not None
+    if not info["has_audio"]:
+        info["warnings"].append("no audio stream found (expected for narrated YouTube explainers)")
+
+    black = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-i", video_path,
+            "-vf", "blackdetect=d=0.45:pix_th=0.08",
+            "-an", "-f", "null", "-",
+        ],
         capture_output=True, text=True,
     )
-    blacks = re.findall(r"black_start:([0-9.]+)\s+black_end:([0-9.]+)\s+black_duration:([0-9.]+)", bd.stderr)
-    info["black_segments"] = [(float(a), float(b), float(d)) for a, b, d in blacks]
-    if info["black_segments"]:
-        info["warnings"].append(f"detected {len(info['black_segments'])} black/blank segment(s) >0.45s")
+    if black.returncode != 0:
+        info["ok"] = False
+        info["warnings"].append("FFmpeg black-frame scan failed: " + (black.stderr.strip()[-500:] or "unknown error"))
+    else:
+        matches = re.findall(
+            r"black_start:([0-9.]+)\s+black_end:([0-9.]+)\s+black_duration:([0-9.]+)",
+            black.stderr,
+        )
+        info["black_segments"] = [(float(a), float(b), float(d)) for a, b, d in matches]
+        if info["black_segments"]:
+            info["warnings"].append(
+                f"detected {len(info['black_segments'])} black/blank segment(s) >0.45s"
+            )
 
-    # 3. ebur128 loudness check if audio present
-    info["lufs"] = None
-    info["true_peak"] = None
     if info["has_audio"]:
-        eb = subprocess.run(
-            ["ffmpeg", "-hide_banner", "-i", video_path, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
+        loudness = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-i", video_path,
+                "-vn", "-af", "ebur128=peak=true", "-f", "null", "-",
+            ],
             capture_output=True, text=True,
         )
-        m_i = re.findall(r"I:\s+(-?[0-9.]+)\s+LUFS", eb.stderr)
-        m_tp = re.findall(r"Peak:\s+(-?[0-9.]+)\s+dBFS", eb.stderr)
-        if m_i:
-            info["lufs"] = float(m_i[-1])
-            if not (-17.0 <= info["lufs"] <= -11.5):
-                info["warnings"].append(f"loudness {info['lufs']:.1f} LUFS is outside YouTube target (-14 LUFS +/- 2.5)")
-        if m_tp:
-            info["true_peak"] = float(m_tp[-1])
-            if info["true_peak"] > -0.5:
-                info["warnings"].append(f"true peak {info['true_peak']:.1f} dBFS is close to clipping (target <= -1.0)")
+        if loudness.returncode != 0:
+            info["ok"] = False
+            info["warnings"].append("FFmpeg loudness scan failed: " + (loudness.stderr.strip()[-500:] or "unknown error"))
+        else:
+            m_i = re.findall(r"I:\s+(-?[0-9.]+)\s+LUFS", loudness.stderr)
+            m_tp = re.findall(r"Peak:\s+(-?[0-9.]+)\s+dBFS", loudness.stderr)
+            if m_i:
+                info["lufs"] = float(m_i[-1])
+                if not (-17.0 <= info["lufs"] <= -11.5):
+                    info["warnings"].append(
+                        f"loudness {info['lufs']:.1f} LUFS is outside YouTube target (-14 LUFS +/- 2.5)"
+                    )
+            else:
+                info["warnings"].append("loudness scan produced no integrated LUFS measurement")
+            if m_tp:
+                info["true_peak"] = float(m_tp[-1])
+                if info["true_peak"] > -1.0:
+                    info["warnings"].append(
+                        f"true peak {info['true_peak']:.1f} dBFS exceeds the recommended <= -1.0 dBTP ceiling"
+                    )
+            else:
+                info["warnings"].append("loudness scan produced no true-peak measurement")
     return info
 
 
@@ -214,11 +267,16 @@ def append_audio_mux_args(cmd, audio=None, sfx_wav=None, music=None, loudnorm=Tr
         mix_inputs.append("[s]")
     if has_m:
         if has_v:
-            # Duck music ~12 dB under voiceover
-            fparts.append(f"[{im}:a]volume=0.14[m]")
+            # Real sidechain ducking: music drops further while narration is active.
+            fparts.append(
+                f"[{im}:a]volume=0.24[music_base];"
+                f"[music_base][v]sidechaincompress=threshold=0.025:ratio=8:"
+                f"attack=20:release=350:makeup=1[ducked_music]"
+            )
+            mix_inputs.append("[ducked_music]")
         else:
             fparts.append(f"[{im}:a]volume=0.35[m]")
-        mix_inputs.append("[m]")
+            mix_inputs.append("[m]")
 
     if len(mix_inputs) > 1:
         fparts.append(f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:dropout_transition=2:normalize=0[mix]")

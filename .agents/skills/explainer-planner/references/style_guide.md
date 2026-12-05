@@ -10,4 +10,4 @@ Always use **`meta.theme = "studio"`** (our unified ByteByteGo-inspired flat edi
 - **Keep Labels Short (1–3 words):** Slides carry clean labels and chips; the narration carries full explanations.
 - **Rock-Steady Terminals:** Code/terminal blocks are strictly locked at `1.0x` scale with zero zoom, pulse, or breathing animations.
 - **Calm Pacing:** Use `cut` (default) between scenes within the same chapter; reserve `dip`, `push`, or `wipe` for major chapter boundaries. Cap rare `camera` emphasis at `<= 1.05x` (never on terminal scenes).
-- **Exact Audio Timing:** Prefer exact TTS chunk/word `words.json` via `align --words` instead of `align --rms` or fixed WPM estimates.
+- **Narration Timing:** Kokoro-generated word timestamps are estimates distributed within each audio chunk. Use `align --whisper` for audio-derived word timestamps and inspect the result, or pass externally forced-aligned `words.json` with `align --words`; use `--rms` only for coarse beat timing.

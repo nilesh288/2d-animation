@@ -18,7 +18,7 @@
 - **Never explain a technical concept using only floating PNG images or standalone props.**
 - Pair **Left Zone** (`code` terminal or visual anchor) with **Right Zone (Live Technical Breakdown)** (`stack`, `connector` (`connect`), `card` with valid `icon`/`prop`, `pill`, `code`, `gauge`, `callout`).
 - Build diagrams **progressively beat-by-beat** (`reveal`, `connect`, `step`, `swap`, `move`, `camera` zoom) rather than dumping everything at `t=0`.
-- **First 45s Hook Rule:** Split the opening topic (Scenes 1–2 / first ~75–90s) into **5–6 uncluttered sub-scenes** (`s01a`–`s01e`, `s02a`–`s02e`) of **6–8 seconds each**, sharing the chapter `title`.
+- **First 45s Hook Rule:** Split the opening topic (usually Scenes 1–2) into **5–6 uncluttered sub-scenes** (`s01a`–`s01e`, `s02a`–`s02e`) of **6–8 seconds each**, sharing the chapter `title`.
 - **Close Anti-Freeze Loophole:** Repeating `pulse`, `highlight`, or `focus` on static objects does **NOT** satisfy anti-freeze. Every scene must deliver a **real visual change** (new sub-scene cut, `sub_beats`, or `reveal`, `hide`, `swap`, `move`, `camera`, `connect`, `count`, `step`, `compare`) at least every **8 seconds**, and no scene over **18s** may sit on one static layout.
 - **Calm Camera Zooms (`1.0x` default, max `1.05x`):** Lock camera zoom at **`1.0x` by default** (`max 1.05x` only for rare full-diagram emphasis, **never** on terminal scenes).
 - **Seamless Intra-Chapter Cuts (No Blank Dips):** Same-chapter scene cuts default to `"transition": "cut"`. Reserve `"dip"`, `"push"`, or `"wipe"` strictly for major chapter boundaries. Never emit white/background dip fades inside the same chapter or full-scene `hide` + `reveal` resets.

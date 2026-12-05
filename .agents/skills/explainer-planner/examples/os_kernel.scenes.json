@@ -1,7 +1,9 @@
 {
   "meta": {
     "title": "How an Operating System Kernel Works",
-    "theme": "dark",
+    "theme": "studio",
+    "topic_badge": false,
+    "progress_bar": false,
     "fps": 30,
     "resolution": [
       1920,

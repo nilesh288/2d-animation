@@ -6,7 +6,7 @@ Supports:
 - 6 distinct emphasis modes: underline, bracket, tint, lift, dim_others, ripple
 - Rock-steady 1.0x lock for terminal/code elements
 """
-from .anim import clamp, expo_out
+from .anim import clamp, expo_out, stable_id_hash
 
 ROLES = ("hero", "support", "data", "label", "connector", "background")
 
@@ -85,7 +85,7 @@ def pick_entrance(sc, o, explicit_style=None):
         return pool[0]
     seq = getattr(sc, "_ent_seq", 0)
     sc._ent_seq = seq + 1
-    idx = (abs(hash(o.id)) + seq) % len(pool)
+    idx = (stable_id_hash(o.id) + seq) % len(pool)
     choice = pool[idx]
     if choice == getattr(sc, "_last_entrance", None):
         choice = pool[(idx + 1) % len(pool)]

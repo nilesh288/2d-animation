@@ -1,3 +1,5 @@
-# Core needs only system packages (see setup_pi.sh): python3-cairo, ffmpeg.
-# Optional, for --whisper alignment:
+# Core renderer and asset dependencies are installed by setup_pi.sh:
+# python3-cairo, python3-pil (Pillow), python3-numpy, python3-soundfile,
+# ffmpeg, fontconfig, Inter and JetBrains Mono.
+# Optional, for audio-derived word timestamps via --whisper:
 faster-whisper

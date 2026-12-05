@@ -37,9 +37,10 @@ def validate_spec(spec, tl=None):
     n_dynamic_beats = 0
     rich_types = {
         "wave", "card", "pill", "code", "stack", "grid", "gauge", "plot",
-        "image", "rotor", "vector", "earth", "orbit", "callout", "bar", "stat",
+        "image", "rotor", "vector", "beam", "earth", "orbit", "callout", "bar", "stat",
     }
     dyn_intents = {
+        "reveal", "hide", "flow", "stream", "compare",
         "step", "camera", "swap", "move", "rotate", "xray",
         "count", "orbit", "pulse", "connect", "grow",
     }

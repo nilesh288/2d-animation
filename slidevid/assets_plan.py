@@ -167,13 +167,48 @@ def build_assets_manifest(project_dir, script_path=None):
                 if sid not in found[aid]["used_in_scenes"]:
                     found[aid]["used_in_scenes"].append(sid)
 
-    manifest = {
-        "project": proj_name,
-        "style_profile": "studio_editorial_2d",
-        "bridge_url": "http://127.0.0.1:8792",
-        "assets_dir": f"projects/{proj_name}/assets",
-        "assets": list(found.values()),
+    # Preserve hand-authored prompts and assets across regeneration. The old implementation
+    # replaced the whole manifest, silently deleting custom prompts and manually-added assets.
+    previous = {}
+    previous_path = pdir / "assets_manifest.json"
+    if previous_path.is_file():
+        try:
+            previous = json.loads(previous_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            previous = {}
+    if not isinstance(previous, dict):
+        previous = {}
+    old_asset_list = previous.get("assets", [])
+    if not isinstance(old_asset_list, list):
+        old_asset_list = []
+    previous_assets = {
+        item.get("id"): item
+        for item in old_asset_list
+        if isinstance(item, dict) and item.get("id")
     }
+    merged_assets = []
+    for aid, generated in found.items():
+        prior = previous_assets.pop(aid, {})
+        merged = dict(generated)
+        merged.update(prior)  # explicit user-authored values always win
+        prior_scenes = prior.get("used_in_scenes", [])
+        if not isinstance(prior_scenes, list):
+            prior_scenes = []
+        merged["used_in_scenes"] = list(dict.fromkeys(
+            prior_scenes + list(generated.get("used_in_scenes", []))
+        ))
+        merged_assets.append(merged)
+    # Keep manually-added assets even when the keyword scanner cannot discover them.
+    merged_assets.extend(previous_assets.values())
+
+    manifest = dict(previous)
+    manifest.update({
+        "project": proj_name,
+        "style_profile": previous.get("style_profile", "studio_editorial_2d"),
+        "bridge_url": previous.get("bridge_url", "http://127.0.0.1:8792"),
+        "assets_dir": previous.get("assets_dir", f"projects/{proj_name}/assets"),
+        "assets": merged_assets,
+    })
     out_path = pdir / "assets_manifest.json"
     out_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return out_path, manifest

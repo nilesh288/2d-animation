@@ -1,7 +1,7 @@
 """Scene graph. Every frame is a pure function of time t (seconds, scene-local)."""
 import math
 from collections import namedtuple
-from .anim import ease, ss, clamp
+from .anim import ease, ss, clamp, stable_id_hash
 from .geom import P, route
 
 Frame = namedtuple("Frame", "vis flows emit streams cap fade cam sig")
@@ -159,7 +159,7 @@ class Scene:
     def pos(self, o, t):
         ox, oy = self.orbit_disp(o, t)
         can_float = o.data.get("float") and o.kind in ("image", "prop", "icon", "body")
-        fl = math.sin(t * 2.0 + hash(o.id) % 10) * 2.6 if can_float else 0.0
+        fl = math.sin(t * 2.0 + stable_id_hash(o.id) % 10) * 2.6 if can_float else 0.0
         return o.x + o.val("dx", t) + ox, o.y + o.val("dy", t) + oy + fl
 
     def conn_pts(self, c, t):
@@ -207,7 +207,7 @@ class Scene:
                         dim = max(dim, w)
             dxo, dyo = self.orbit_disp(o, t) if o.motions else (0.0, 0.0)
             if o.data.get("float") and o.kind in ("image", "prop", "icon", "body"):
-                dyo += math.sin(t * 2.0 + (hash(o.id) % 10)) * 2.6
+                dyo += math.sin(t * 2.0 + (stable_id_hash(o.id) % 10)) * 2.6
                 cont = True
             if ((o.kind == "earth" and o.data.get("spin"))
                     or (o.kind == "wave" and o.data.get("speed"))

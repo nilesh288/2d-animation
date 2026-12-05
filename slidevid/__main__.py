@@ -35,23 +35,43 @@ def cmd_doctor(a):
     except ImportError:
         print("[!!] pycairo missing -> sudo apt install python3-cairo   (or: pip install pycairo)")
         ok = False
+    for label, module, hint in (
+        ("Pillow", "PIL", "sudo apt install python3-pil"),
+        ("NumPy", "numpy", "sudo apt install python3-numpy"),
+    ):
+        try:
+            __import__(module)
+            print(f"[ok] {label}")
+        except ImportError:
+            print(f"[!!] {label} missing -> {hint}")
+            ok = False
     for tool in ("ffmpeg", "ffprobe"):
         if shutil.which(tool):
             print(f"[ok] {tool}")
         else:
             print(f"[!!] {tool} missing -> sudo apt install ffmpeg")
             ok = False
-    r = subprocess.run(["fc-match", "Inter"], capture_output=True, text=True) if shutil.which("fc-match") else None
-    if r and r.stdout.strip():
-        print("[ok] font for 'Inter' resolves to:", r.stdout.strip())
-        if "Inter" not in r.stdout:
-            print("     (Inter not installed - falling back. Optional: sudo apt install fonts-inter)")
+    if shutil.which("fc-match"):
+        for family in ("Inter", "JetBrains Mono"):
+            r = subprocess.run(["fc-match", family], capture_output=True, text=True)
+            resolved = r.stdout.strip()
+            if resolved:
+                print(f"[ok] font for '{family}' resolves to: {resolved}")
+                if family.lower() not in resolved.lower():
+                    print(f"     (expected {family}; install the matching font package for consistent typography)")
+                    ok = False
+            else:
+                print(f"[!!] unable to resolve font '{family}'")
+                ok = False
+    else:
+        print("[!!] fontconfig missing -> sudo apt install fontconfig")
+        ok = False
     print("[ok] /dev/shm available (scene temp files stay off the SD card)" if os.path.isdir("/dev/shm") else "[..] no /dev/shm - temp files go to /tmp")
     try:
         import faster_whisper  # noqa
         print("[ok] faster-whisper installed (word-level alignment available)")
     except ImportError:
-        print("[..] faster-whisper not installed - optional; use --words or --estimate otherwise")
+        print("[..] faster-whisper not installed - optional; use --words, --rms or --estimate otherwise")
     print("python", sys.version.split()[0], "| slidevid", __version__, "| cpu cores:", os.cpu_count())
     return 0 if ok else 1
 
@@ -129,7 +149,20 @@ def cmd_align(a):
     script_text = " ".join(b["text"] for s in spec["scenes"] for b in s["beats"])
     words, source = None, "estimate"
     if a.words:
-        words, source = load_words(a.words), "words"
+        words = load_words(a.words)
+        source = "words"
+        try:
+            with open(a.words, encoding="utf-8") as wf:
+                word_payload = json.load(wf)
+            if isinstance(word_payload, dict):
+                if word_payload.get("source") == "kokoro-chunk-estimate":
+                    source = "kokoro-estimate"
+                elif word_payload.get("chunks") and not word_payload.get("words"):
+                    source = "chunk-estimate"
+                elif word_payload.get("segments"):
+                    source = "whisper-words"
+        except (OSError, json.JSONDecodeError):
+            pass
     elif getattr(a, "rms", False):
         if not audio:
             print("ERROR --rms needs an audio file (--audio or narration.wav/mp3)"); return 2
@@ -150,7 +183,7 @@ def cmd_align(a):
     json.dump(tl, open(os.path.join(pdir, "timeline.json"), "w"), indent=1)
     print(f"timeline.json written - source: {tl['source']}, duration {tl['duration']:.1f}s ({tl['duration'] / 60:.1f} min)")
     if tl["source"] == "estimate" and audio:
-        print("note: no word timestamps given, so timing is estimated across the audio length. Use --words or --whisper for exact sync.")
+        print("note: no word timestamps given, so timing is estimated across the audio length. Use --whisper for audio-derived word timestamps or supply externally forced-aligned words.json.")
     return 0
 
 
@@ -337,7 +370,11 @@ def cmd_fetch_assets(a):
     from .flow_bridge import fetch_manifest_assets, check_duplicate_hashes, clean_watermarks_dir, check_bridge_status, API_BASE
     pdir = _proj(a.project)
     if a.status:
-        st = check_bridge_status(a.api_url or API_BASE)
+        try:
+            st = check_bridge_status(a.api_url or API_BASE)
+        except Exception as exc:
+            print(f"DeepX bridge unavailable: {exc}")
+            return 1
         print(json.dumps(st, indent=2))
         return 0 if st.get("extensionConnected") else 1
     if a.check_dups:

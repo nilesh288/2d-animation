@@ -371,8 +371,8 @@ class V:
         self.t, self.sc = 0.0, None
 
 
-def draw_emphasis_overlay(ctx, th, x, y, w, h, rad, col, alpha, mode, prog):
-    """Render distinct ByteByteGo emphasis overlays: underline, bracket, ripple, lift, tint/dim_others."""
+def draw_emphasis_overlay(ctx, th, x, y, w, h, rad, col, alpha, mode, prog, t=0.0):
+    """Render distinct ByteByteGo emphasis overlays: underline, bracket, looping ripple, lift, tint."""
     if not mode or prog <= 0.01:
         return
     p = clamp(prog)
@@ -399,25 +399,34 @@ def draw_emphasis_overlay(ctx, th, x, y, w, h, rad, col, alpha, mode, prog):
             ctx.line_to(cx, cy - sy * arm)
         ctx.stroke()
     elif mode == "ripple":
-        for k in (0.0, 0.45):
-            rk = (p + k) % 1.0
-            pad = 4.0 + rk * 16.0
-            al_r = (1.0 - rk) * 0.45 * alpha
+        # Clamp ring expansion inside the visible canvas bounds
+        ux0, uy0 = ctx.user_to_device(x, y)
+        ux1, uy1 = ctx.user_to_device(x + w, y + h)
+        min_x, max_x = min(ux0, ux1), max(ux0, ux1)
+        min_y, max_y = min(uy0, uy1), max(uy0, uy1)
+        headroom = max(4.0, min(min_x - 10.0, 1910.0 - max_x, min_y - 10.0, 1070.0 - max_y))
+        max_pad = min(24.0, headroom)
+        phase = (t * 1.15) if t > 0.0 else prog
+        for k in (0.0, 0.5):
+            rk = (phase + k) % 1.0
+            pad = 3.0 + rk * max_pad
+            al_r = (1.0 - rk) * 0.58 * alpha
             if al_r > 0.02:
-                rrect(ctx, x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad, rad + pad * 0.5)
+                rrect(ctx, x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad, rad + pad * 0.45)
                 setc(ctx, col, al_r)
-                ctx.set_line_width(1.6)
+                ctx.set_line_width(2.0)
                 ctx.stroke()
     elif mode == "lift":
-        rrect(ctx, x, y + 4.5, w, h, rad)
-        setc(ctx, col, 0.14 * p * alpha)
-        ctx.set_line_width(2.0)
+        # Subtle crisp highlight rim on lifted card (elevated shadow rendered beneath card fill)
+        rrect(ctx, x, y, w, h, rad)
+        setc(ctx, col, 0.72 * p * alpha)
+        ctx.set_line_width(1.8)
         ctx.stroke()
     ctx.restore()
 
 
-def card(ctx, th, x, y, w, h, r=13.0, style=None, alpha=1.0, active=False, shadow=True):
-    """ByteByteGo-style flat editorial card path; if style is passed, renders fill, border & subtle 2px shadow."""
+def card(ctx, th, x, y, w, h, r=13.0, style=None, alpha=1.0, active=False, shadow=True, emph_mode="", emph_prog=0.0):
+    """ByteByteGo-style flat editorial card path; if style is passed, renders fill, border & shadow."""
     def _path():
         if th.look == "hud":
             c = min(18.0, h * 0.3, w * 0.3)
@@ -438,10 +447,19 @@ def card(ctx, th, x, y, w, h, r=13.0, style=None, alpha=1.0, active=False, shado
 
     rad = max(12.0, min(14.0, float(r)))
     fill_c, bdr_c, ac_c = pastel_palette(th, style)
+    if emph_mode == "tint" and emph_prog > 0.01:
+        fill_c = mix(fill_c, ac_c, 0.14 * clamp(emph_prog))
     if shadow and th.look != "hud":
-        rrect(ctx, x, y + 2.0, w, h, rad)
-        setc(ctx, (0, 0, 0), 0.06 * alpha)
-        ctx.fill()
+        if emph_mode == "lift" and emph_prog > 0.01:
+            lp = clamp(emph_prog)
+            for sp, oy, sa in ((5.0 * lp, 10.0 * lp, 0.07), (2.0 * lp, 6.0 * lp, 0.10)):
+                rrect(ctx, x - sp * 0.5, y + oy, w + sp, h + sp * 0.35, rad + sp * 0.25)
+                setc(ctx, (0, 0, 0), sa * alpha)
+                ctx.fill()
+        else:
+            rrect(ctx, x, y + 2.0, w, h, rad)
+            setc(ctx, (0, 0, 0), 0.06 * alpha)
+            ctx.fill()
     _path()
     setc(ctx, fill_c, alpha * (0.84 if th.look == "hud" else 1.0))
     ctx.fill_preserve()
@@ -494,7 +512,13 @@ def _glow_rr(ctx, th, x, y, w, h, r, g, a):
 def draw_text(ctx, th, o, v):
     d = o.data
     col = color_of(th, d.get("color", "fg")) if d.get("color", "fg") != "default" else th.fg
-    lines, size, lh, _ = fit(th.font, d["text"], d.get("max_w", 1500), d.get("max_h", 200),
+    raw_txt = d["text"]
+    if (d.get("word_reveal") or v.progress < 0.999) and raw_txt:
+        words = raw_txt.split()
+        if len(words) > 1:
+            n_show = max(1, min(len(words), int(math.ceil(len(words) * clamp(v.progress)))))
+            raw_txt = " ".join(words[:n_show])
+    lines, size, lh, _ = fit(th.font, raw_txt, d.get("max_w", 1500), d.get("max_h", 200),
                              d.get("size", 40), d.get("min_size", 20), bool(d.get("bold", False)))
     _begin(ctx, o, v)
     put_lines(ctx, th, lines, size, lh, bool(d.get("bold", False)), col, v.alpha, 0, 0, d.get("align", "center"))
@@ -520,9 +544,9 @@ def draw_box(ctx, th, o, v):
     x, y = -w / 2, -h / 2
     a = v.alpha
     rad = 13.0
-    card(ctx, th, x, y, w, h, rad, style=style, alpha=a, active=(v.glow > 0.15), shadow=True)
+    card(ctx, th, x, y, w, h, rad, style=style, alpha=a, active=(v.glow > 0.15), shadow=True, emph_mode=v.emph_mode, emph_prog=v.emph_prog)
     if v.emph_mode:
-        draw_emphasis_overlay(ctx, th, x, y, w, h, rad, sc if sc != th.border else th.accent, a, v.emph_mode, v.emph_prog)
+        draw_emphasis_overlay(ctx, th, x, y, w, h, rad, sc if sc != th.border else th.accent, a, v.emph_mode, v.emph_prog, t=v.t)
     pad = h * 0.16
     left, right = x + pad, x + w - pad
     if d.get("icon"):

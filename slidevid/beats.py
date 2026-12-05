@@ -3,7 +3,7 @@
 Each timed beat dict has: intent, target(s), anchor (scene-local seconds when the key word is spoken),
 start/end (scene-local seconds of the sentence), text, plus intent-specific fields."""
 from .scene import Obj
-from .motion import pick_entrance, apply_entrance, resolve_emphasis_mode
+from .motion import pick_entrance, apply_entrance, resolve_emphasis_mode, stable_hash
 
 INTENTS = ("reveal", "grow", "highlight", "focus", "connect", "flow", "stream",
            "step", "count", "compare", "summarize", "orbit", "pulse", "move", "camera", "hide", "rotate", "xray", "swap")
@@ -229,6 +229,7 @@ def apply_beats(sc, beats):
                                      "packet": b["packet"]})
 
         elif intent == "stream":
+            # Deprecated polka-dot stream aliased cleanly to solid packet flow (N-10)
             for o in objs:
                 if o.kind != "connector":
                     sc.err(f"{where}: 'stream' target '{o.id}' must be a connector id")
@@ -237,13 +238,11 @@ def apply_beats(sc, beats):
                     _connect(sc, o, t, b)
                 if b.get("packet"):
                     ts = t + (0.55 if o.shown_at == t else 0.0)
-                    t1 = t + float(b["for"]) if b.get("for") else sc.dur - 0.2
-                    sc.streams.append({
-                        "id": o.id, "t0": ts, "t1": max(ts + 0.8, t1),
-                        "speed": float(b.get("speed", 0.55)),
-                        "style": b.get("style", o.data.get("style", "accent")),
-                        "packet": b["packet"],
-                    })
+                    t1 = t + float(b["for"]) if b.get("for") else min(end - 0.05, ts + 4.0)
+                    if t1 - ts < 0.6:
+                        t1 = ts + 0.6
+                    sc.flows.append({"id": o.id, "t0": ts, "t1": t1, "passes": max(1, round((t1 - ts) / 1.8)),
+                                     "packet": b["packet"]})
 
         elif intent in ("highlight", "focus"):
             non_code_ids = set()
@@ -351,9 +350,20 @@ def apply_beats(sc, beats):
 
         elif intent == "hide":
             dur = float(b.get("duration", 0.45))
-            for o in objs:
+            ex_modes = ("fade_settle", "slide_down", "slide_right", "wipe")
+            for k, o in enumerate(objs):
+                ex_style = b.get("style") or ex_modes[(stable_hash(o.id) + k) % len(ex_modes)]
                 o.tween("opacity", t, dur, 0.0, "out")
-                o.tween("scale", t, dur, 0.88, "out")
+                if ex_style == "slide_down":
+                    o.tween("dy", t, dur, o.val("dy", t) + 22.0, "out")
+                elif ex_style == "slide_right":
+                    o.tween("dx", t, dur, o.val("dx", t) + 34.0, "out")
+                elif ex_style == "wipe":
+                    o.tween("scan", t, dur, 0.0, "out")
+                elif ex_style == "fade_settle":
+                    pass
+                else:
+                    o.tween("scale", t, dur, 0.90, "out")
 
         elif intent == "rotate":
             ang = float(b.get("angle", 15.0))
@@ -379,6 +389,16 @@ def apply_beats(sc, beats):
         a = sc.by_id.get(c.data.get("from"))
         b = sc.by_id.get(c.data.get("to"))
         if a is None or b is None:
+            continue
+        if c.shown_at is None and c.data.get("auto_sync") and c.show == "beat" and a.shown_at is not None and b.shown_at is not None:
+            ready_t = max(float(a.shown_at), float(b.shown_at))
+            t_draw = min(ready_t + 0.12, max(0.0, sc.dur - 0.8))
+            c.init["opacity"] = 0.0
+            c.init["progress"] = 0.0
+            c.tween("opacity", t_draw, 0.12, 1.0, "out", frm=0.0)
+            c.tween("progress", t_draw, 0.0, 0.0, "linear", frm=0.0)
+            c.tween("progress", t_draw, 0.55, 1.0, "inout", frm=0.0)
+            c.shown_at = t_draw
             continue
         ready_t = max(
             0.0 if a.shown_at is None else float(a.shown_at),

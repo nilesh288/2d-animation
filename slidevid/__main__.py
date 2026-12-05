@@ -1,6 +1,6 @@
 import argparse, json, os, shutil, subprocess, sys
 from . import __version__
-from .validate import load_spec, validate_spec
+from .validate import load_spec, validate_spec, split_warnings
 from . import draw_v2  # noqa: F401
 from .prop_engine import set_project_dir, list_json_props, render_prop_preview
 from .timeline import build_timeline, load_words, whisper_words, rms_words, tokenize
@@ -99,12 +99,13 @@ def cmd_validate(a):
     if a.use_timeline and os.path.isfile(tpath):
         tl = json.load(open(tpath))
     errors, warnings, tl = validate_spec(spec, tl)
-    _print_issues(errors, warnings)
-    if errors:
-        print(f"\nFAILED: {len(errors)} error(s), {len(warnings)} warning(s)")
+    blocking, advisory = split_warnings(warnings)
+    _print_issues(errors, blocking + advisory)
+    if errors or blocking:
+        print(f"\nFAILED: {len(errors)} error(s), {len(blocking)} blocking warning(s), {len(advisory)} advisory warning(s)")
         return 1
     nb = sum(len(s["beats"]) for s in spec["scenes"])
-    print(f"OK: {len(spec['scenes'])} scenes, {nb} beats, estimated length {tl['duration'] / 60:.1f} min ({len(warnings)} warning(s))")
+    print(f"OK: {len(spec['scenes'])} scenes, {nb} beats, estimated length {tl['duration'] / 60:.1f} min ({len(advisory)} advisory warning(s))")
     return 0
 
 
@@ -187,20 +188,28 @@ def cmd_preview(a):
 def cmd_render(a):
     set_project_dir(_proj(a.project))
     from .render import render_project
+    from .gates import check_stage_1, check_stage_2
     spec, path = load_spec(a.project)
     pdir = _proj(path)
+    only = a.only.split(",") if a.only else None
+    if not getattr(a, "skip_gates", False):
+        if not check_stage_1(pdir):
+            print("\nBlocked by Stage 1 gate (pass --skip-gates to override).")
+            return 1
+        if not only and not check_stage_2(pdir):
+            print("\nBlocked by Stage 2 gate (pass --skip-gates to override).")
+            return 1
     tp = os.path.join(pdir, "timeline.json")
     tl = json.load(open(tp)) if os.path.isfile(tp) else None
     errors, warnings, tl2 = validate_spec(spec, tl)
-    _print_issues(errors, warnings)
     if errors:
+        _print_issues(errors, warnings)
         print("\nFix the errors above, then render again.")
         return 1
     if tl is None:
         tl = tl2
         print("note: no timeline.json - using estimated timing (run `align` after you have the voiceover)")
     audio = _find_audio(pdir, a.audio) or (tl.get("audio") if tl.get("audio") and os.path.isfile(tl.get("audio")) else None)
-    only = a.only.split(",") if a.only else None
     out = render_project(spec, tl, pdir, audio, a.draft, a.jobs, only, a.out, a.force, a.tmp, a.preset, a.crf,
                          False, music=getattr(a, "music", None), loudnorm=not getattr(a, "no_loudnorm", False))
     return 0 if (out or only) else 1
@@ -325,6 +334,8 @@ def cmd_qa(a):
     if res["lufs"] is not None:
         print(f"  Loudness   : {res['lufs']:.1f} LUFS (true peak {res['true_peak']:.1f} dBFS)")
     print(f"  Black gaps : {len(res['black_segments'])}")
+    if res.get("idle_pct") is not None:
+        print(f"  Motion QA  : {100.0 - res['idle_pct']:.1f}% active ({res['idle_pct']:.1f}% idle, max idle run {res['max_idle_run_sec']:.2f}s)")
     for w in res["warnings"]:
         print("  WARNING:", w)
     if not res["warnings"]:
@@ -408,6 +419,7 @@ def main(argv=None):
     s.add_argument("--out"); s.add_argument("--force", action="store_true"); s.add_argument("--tmp")
     s.add_argument("--preset"); s.add_argument("--crf", type=int); s.add_argument("--captions", action="store_true")
     s.add_argument("--music", default=None, help="optional background music track (auto-ducked under voice)"); s.add_argument("--no-loudnorm", action="store_true", help="skip YouTube -14 LUFS loudness normalization")
+    s.add_argument("--skip-gates", action="store_true", help="bypass Stage 1 and Stage 2 blocking gates before rendering")
     s.set_defaults(fn=cmd_render)
     s = sub.add_parser("storyboard", help="render a 1-page tiled storyboard PNG of key scenes"); s.add_argument("project"); s.add_argument("--max", type=int, default=9); s.add_argument("--out", default=None); s.set_defaults(fn=cmd_storyboard)
     s = sub.add_parser("srt", help="export synced YouTube .srt subtitles from timeline.json"); s.add_argument("project"); s.add_argument("--out", default=None); s.set_defaults(fn=cmd_srt)

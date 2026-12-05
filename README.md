@@ -32,15 +32,15 @@ For the full end-to-end Antigravity agent workflow, see [`ANTIGRAVITY.md`](ANTIG
 ## Quick Start
 
 ```bash
-unzip explainer2d_flow_v1.5.zip && cd explainer2d_flow
 ./setup_pi.sh
+./setup_tts.sh          # optional offline Kokoro-82M voiceover setup
 python3 -m slidevid doctor
 
-# Try a bundled hybrid demo
-python3 -m slidevid check projects/demo_hybrid_jet --stage 1
-python3 -m slidevid check projects/demo_hybrid_jet --stage 2
-python3 -m slidevid storyboard projects/demo_hybrid_jet
-python3 -m slidevid render projects/demo_hybrid_jet --draft
+# Try the bundled multi-layout Studio demo
+python3 -m slidevid check projects/demo_studio --stage 1
+python3 -m slidevid check projects/demo_studio --stage 2
+python3 -m slidevid storyboard projects/demo_studio --max 10
+python3 -m slidevid render projects/demo_studio --draft
 ```
 
 Open the folder as your Antigravity workspace. Skills in `.agents/skills/` (`explainer-planner` and `slide-video-builder`) load automatically.

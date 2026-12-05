@@ -3,7 +3,14 @@
 Audio_setup/.venv_tts/
 Audio_setup/models/
 Audio_setup/test_voiceover.mp3
-projects/
+projects/*
+!projects/demo_studio/
+projects/demo_studio/out/
+projects/demo_studio/preview/
+projects/demo_studio/status.json
+projects/demo_studio/timeline.json
+projects/demo_studio/*.mp3
+projects/demo_studio/words.json
 __pycache__/
 *.py[cod]
 .pytest_cache/

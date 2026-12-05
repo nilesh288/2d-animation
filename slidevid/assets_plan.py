@@ -60,7 +60,29 @@ SUBJECT_CATALOG = {
     "atomic clock": ("atomic_clock_unit", "1:1", "object", "precision cesium atomic clock scientific instrument housing with glowing cyan atom ring chamber and analog precision dial"),
     "ionosphere": ("earth_ionosphere_arc", "16:9", "backdrop", "wide view of curved Earth horizon from upper atmosphere showing deep slate space above and a translucent glowing amber-teal ionosphere band curving over the globe"),
     "rocket": ("orbital_rocket", "1:1", "object", "side profile of a sleek modern two-stage orbital launch rocket with aerodynamic fairing, grid fins, and bell nozzles"),
+    "database": ("database_cluster", "1:1", "object", "clean 2D isometric cluster of three stacked database storage discs in cobalt blue and slate"),
+    "router": ("network_router", "1:1", "object", "sleek enterprise fiber network router chassis with dual antennas and cobalt status LEDs"),
+    "cloud": ("cloud_datacenter", "16:9", "object", "clean modular cloud infrastructure node connecting edge racks and object storage"),
 }
+
+
+def check_asset_reuse(spec):
+    """Report external image/asset IDs reused across multiple unrelated chapters (Task 11)."""
+    usage = {}
+    for sc in spec.get("scenes", []):
+        chap = sc.get("chapter_num") or sc.get("chapter") or sc.get("id")
+        sid = sc.get("id", "?")
+        for el in sc.get("elements", []):
+            if el.get("type") == "image":
+                key = el.get("asset") or os.path.basename(el.get("src", ""))
+                if key:
+                    usage.setdefault(key, []).append((sid, chap))
+    reused = []
+    for key, hits in usage.items():
+        chaps = {c for _, c in hits}
+        if len(chaps) >= 3:
+            reused.append((key, sorted(chaps), [s for s, _ in hits]))
+    return reused
 
 _ACTIVE_PROJECT_DIR = None
 

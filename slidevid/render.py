@@ -1,4 +1,4 @@
-import hashlib, json, os, subprocess, sys, time, shutil
+import hashlib, json, math, os, subprocess, sys, time, shutil
 from multiprocessing import Pool
 import cairo
 from . import __version__
@@ -48,6 +48,15 @@ def _draw_obj(ctx, th, sc, o, vals, t):
     else:
         v = V(*vals, strength=th.dim)
     v.t, v.sc = t, sc
+    # Lightweight analytic motion trail on fast non-terminal moves (zero multi-pass CPU overhead)
+    if o.kind not in ("code", "connector", "chapter_hdr") and not o.screen and vals[0] > 0.25 and t > 0.04:
+        vx = (o.val("dx", t) - o.val("dx", max(0.0, t - 0.033)))
+        vy = (o.val("dy", t) - o.val("dy", max(0.0, t - 0.033)))
+        if math.hypot(vx, vy) > 9.0:
+            v_g = V(vals[0] * 0.20, vals[1] - vx * 0.45, vals[2] - vy * 0.45, *vals[3:9],
+                    emph_mode="", emph_prog=0.0, strength=th.dim)
+            v_g.t, v_g.sc = t, sc
+            fn(ctx, th, o, v_g)
     sv = vals[8]
     if sv < 0.999:   # clean mask-wipe clip (with laser line only on HUD theme)
         x0, y0, w, h = o.x + vals[1] - o.w / 2 - 40, o.y + vals[2] - o.h / 2 - 40, o.w + 80, o.h + o.extra_h + 80
@@ -67,18 +76,59 @@ def _draw_obj(ctx, th, sc, o, vals, t):
     fn(ctx, th, o, v)
 
 
-def draw_frame(sc, ctx, t, bg, W, H, fr=None, progress_frac=None, chapter="", topic_badge=False, milestones=None):
+def draw_frame(sc, ctx, t, bg, W, H, fr=None, progress_frac=None, chapter="", topic_badge=False, milestones=None, prev_surf=None):
     th = sc.theme
     fr = fr or sc.compute(t)
+    in_tr = getattr(sc, "_in_trans", sc.spec.get("transition") or "cut")
+    from .anim import ease as _ease
+
+    if in_tr == "iris" and t < 0.56:
+        u = _ease("inout", t / 0.56)
+        if prev_surf is not None:
+            ctx.save()
+            ctx.set_source_surface(prev_surf, 0, 0)
+            ctx.paint()
+            ctx.restore()
+        ctx.save()
+        r_iris = max(8.0, math.hypot(W / 2.0, H / 2.0) * u)
+        ctx.new_path()
+        ctx.arc(W / 2.0, H / 2.0, r_iris, 0, 2.0 * math.pi)
+        ctx.clip()
+        _draw_frame_core(sc, ctx, t, bg, W, H, fr, progress_frac, chapter, topic_badge, milestones, in_tr, skip_wipe=True)
+        ctx.restore()
+        if 0.02 < u < 0.98:
+            ctx.save()
+            ctx.new_path()
+            ctx.arc(W / 2.0, H / 2.0, r_iris, 0, 2.0 * math.pi)
+            setc(ctx, th.accent, 0.55 * (1.0 - u))
+            ctx.set_line_width(3.0)
+            ctx.stroke()
+            ctx.restore()
+        return
+
+    if in_tr == "push" and t < 0.52:
+        u = _ease("inout", t / 0.52)
+        if prev_surf is not None:
+            ctx.save()
+            ctx.translate(-W * u, 0.0)
+            ctx.set_source_surface(prev_surf, 0, 0)
+            ctx.paint()
+            ctx.restore()
+        ctx.save()
+        ctx.translate(W * (1.0 - u), 0.0)
+        _draw_frame_core(sc, ctx, t, bg, W, H, fr, progress_frac, chapter, topic_badge, milestones, in_tr, skip_wipe=True)
+        ctx.restore()
+        return
+
+    _draw_frame_core(sc, ctx, t, bg, W, H, fr, progress_frac, chapter, topic_badge, milestones, in_tr, skip_wipe=False)
+
+
+def _draw_frame_core(sc, ctx, t, bg, W, H, fr, progress_frac, chapter, topic_badge, milestones, in_tr, skip_wipe=False):
+    th = sc.theme
     ctx.save()
     ctx.set_source_surface(bg, 0, 0)
     ctx.paint()
     ctx.scale(W / float(BASE_W), H / float(BASE_H))
-    in_tr = getattr(sc, "_in_trans", sc.spec.get("transition") or "cut")
-    if in_tr == "push" and t < 0.38:
-        from .anim import ease as _ease
-        dx_p = (1.0 - _ease("expo_out", t / 0.38)) * float(BASE_W)
-        ctx.translate(dx_p, 0.0)
     if sc.spec.get("bg_image") or sc.spec.get("bg_asset"):
         from .assets_plan import resolve_asset_path, resolve_manifest_asset
         from .draw_v2 import _load_image_surface
@@ -137,14 +187,14 @@ def draw_frame(sc, ctx, t, bg, W, H, fr=None, progress_frac=None, chapter="", to
         setc(ctx, th.bg, 0.82)
         ctx.fill()
         put_lines(ctx, th, lines, size, lh, False, th.fg, 1.0, 960, 1000)
-    if in_tr == "wipe" and t < 0.40:
+    if (not skip_wipe) and in_tr == "wipe" and t < 0.40:
         from .anim import ease as _ease
         u = _ease("expo_out", t / 0.40)
         wx = BASE_W * u
         setc(ctx, th.bg, 0.98)
         ctx.rectangle(wx, 0, BASE_W - wx, BASE_H)
         ctx.fill()
-    elif fr.fade > 0.001:
+    elif (not skip_wipe) and fr.fade > 0.001:
         setc(ctx, th.bg, fr.fade)
         ctx.paint()
     ctx.restore()
@@ -167,8 +217,19 @@ def _render_scene(job):
     if os.path.isfile(out_path) and os.path.isfile(hp) and open(hp).read().strip() == h and not settings.get("force"):
         return spec_scene["id"], "cached", 0, 0.0
     t_start = time.time()
+    in_tr = settings.get("_in_trans", "cut")
+    prev_surf = None
+    if in_tr in ("push", "iris") and settings.get("_prev_scene") and settings.get("_prev_tl"):
+        p_spec, p_tl = settings["_prev_scene"], settings["_prev_tl"]
+        p_dur = max(0.2, p_tl["end"] - p_tl["start"])
+        p_sc = build_scene_timed(p_spec, p_tl, theme, False, in_trans="cut", out_trans="cut")
+        p_bg = make_background(theme, W, H, p_spec.get("backdrop", settings.get("backdrop")))
+        prev_surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+        p_ctx = cairo.Context(prev_surf)
+        draw_frame(p_sc, p_ctx, max(0.0, p_dur - 1.0 / fps), p_bg, W, H, progress_frac=None,
+                   chapter=p_spec.get("chapter", ""), topic_badge=False)
     sc = build_scene_timed(spec_scene, tl_scene, theme, settings.get("captions", False),
-                           in_trans=settings.get("_in_trans"), out_trans=settings.get("_out_trans"))
+                           in_trans=in_tr, out_trans=settings.get("_out_trans"))
     if sc.errors:
         return spec_scene["id"], "error: " + "; ".join(sc.errors), 0, 0.0
     f0 = round(tl_scene["start"] * fps)
@@ -190,9 +251,11 @@ def _render_scene(job):
             t = (f0 + k) / float(fps) - tl_scene["start"]
             fr = sc.compute(t)
             pf = (tl_scene["start"] + t) / total_dur if show_pb else None
-            sig = (fr.sig, round(pf, 3) if pf is not None else None)
+            tr_sig = round(t, 3) if (in_tr in ("push", "iris", "wipe") and t < 0.55) else None
+            sig = (fr.sig, round(pf, 3) if pf is not None else None, tr_sig)
             if sig != last_sig:
-                draw_frame(sc, ctx, t, bg, W, H, fr, progress_frac=pf, chapter=chapter, topic_badge=False, milestones=settings.get("milestones"))
+                draw_frame(sc, ctx, t, bg, W, H, fr, progress_frac=pf, chapter=chapter, topic_badge=False,
+                           milestones=settings.get("milestones"), prev_surf=prev_surf)
                 surf.flush()
                 last_bytes = bytes(surf.get_data())
                 last_sig = sig
@@ -233,12 +296,21 @@ def render_project(spec, tl, project_dir, audio=None, draft=False, jobs=2, only=
                 "enc_threads": 2, "project_dir": os.path.abspath(project_dir)}
     scene_by_id = {s["id"]: s for s in spec["scenes"]}
     trans_map = {s["id"]: tr for s, tr in zip(spec["scenes"], resolve_scene_transitions(spec["scenes"]))}
+    tl_by_id = {ts["id"]: ts for ts in tl["scenes"]}
+    prev_map = {}
+    for idx in range(1, len(spec["scenes"])):
+        p_sc = spec["scenes"][idx - 1]
+        p_tl = tl_by_id.get(p_sc["id"])
+        if p_tl is not None:
+            prev_map[spec["scenes"][idx]["id"]] = (p_sc, p_tl)
     todo = []
     for ts in tl["scenes"]:
         if only and ts["id"] not in only:
             continue
         in_tr, out_tr = trans_map.get(ts["id"], ("cut", "cut"))
         sc_set = dict(settings, _in_trans=in_tr, _out_trans=out_tr)
+        if in_tr in ("push", "iris") and ts["id"] in prev_map:
+            sc_set["_prev_scene"], sc_set["_prev_tl"] = prev_map[ts["id"]]
         todo.append((scene_by_id[ts["id"]], ts, sc_set, os.path.join(tmp, f"{ts['id']}.mp4")))
     status_path = os.path.join(project_dir, "status.json")
     status = {}

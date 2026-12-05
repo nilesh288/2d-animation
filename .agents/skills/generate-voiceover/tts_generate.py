@@ -41,6 +41,12 @@ TTS_PRONUNCIATION_MAP: list[tuple[re.Pattern[str], str]] = [
         (r"\bnokaslr\b", "no K-A-S-L-R", re.IGNORECASE),
         (r"\b(?:Ctrl[- ]A|Control A)\b", "Control, A,", re.IGNORECASE),
         (r"\bqemu(?=-system|\b)", "Q-E-M-U", re.IGNORECASE),
+        (r"\bSPI\b", "S-P-I", 0),
+        (r"\bVRMs\b", "V-R-Ms", 0),
+        (r"\bVRM\b", "V-R-M", 0),
+        (r"\bACPI\b", "A-C-P-I", 0),
+        (r"\bjournald\b", "journal D", re.IGNORECASE),
+        (r"\blaunchd\b", "launch D", re.IGNORECASE),
     )
 ]
 
@@ -92,10 +98,10 @@ def _split_long_sentence(sentence: str, max_chars: int) -> list[str]:
     return chunks
 
 
-def split_into_chunks(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
-    """Split narration text cleanly on sentence boundaries up to max_chars."""
+def split_into_chunks_with_breaks(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[tuple[str, bool]]:
+    """Split narration strictly one sentence per chunk, tagging paragraph endings for natural pacing."""
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
-    chunks: list[str] = []
+    chunks: list[tuple[str, bool]] = []
 
     for paragraph in paragraphs:
         normalized = re.sub(r"\s+", " ", paragraph).strip()
@@ -104,26 +110,21 @@ def split_into_chunks(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
             for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?][\"'”’\)]))\s+", normalized)
             if s.strip()
         ]
-        current = ""
+        para_parts: list[str] = []
         for sentence in sentences:
             if len(sentence) > max_chars:
-                if current:
-                    chunks.append(current)
-                    current = ""
-                chunks.extend(_split_long_sentence(sentence, max_chars))
-                continue
-
-            candidate = f"{current} {sentence}".strip() if current else sentence
-            if len(candidate) <= max_chars:
-                current = candidate
+                para_parts.extend(_split_long_sentence(sentence, max_chars))
             else:
-                if current:
-                    chunks.append(current)
-                current = sentence
-        if current:
-            chunks.append(current)
+                para_parts.append(sentence)
+        for idx, part in enumerate(para_parts):
+            chunks.append((part, idx == len(para_parts) - 1))
 
     return chunks
+
+
+def split_into_chunks(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
+    """Return one sentence per chunk (splitting > max_chars sentences cleanly on clauses)."""
+    return [c for c, _ in split_into_chunks_with_breaks(text, max_chars=max_chars)]
 
 
 def load_voice_config(config_path: Path) -> dict:
@@ -138,13 +139,14 @@ def load_voice_config(config_path: Path) -> dict:
 
 
 def _chunk_word_spans(chunk_text: str, t0: float, t1: float) -> list[dict]:
-    """Distribute exact Kokoro chunk [t0, t1] across tokens with clause/sentence pause awareness."""
+    """Distribute exact Kokoro sentence chunk [t0, t1] across raw tokens weighted by normalized spoken length."""
     raw_words = chunk_text.split()
     if not raw_words or t1 <= t0:
         return []
     weights = []
     for rw in raw_words:
-        clean = re.sub(r"[^a-zA-Z0-9']", "", rw)
+        spoken_rw = normalize_tts_pronunciation(rw)
+        clean = re.sub(r"[^a-zA-Z0-9']", "", spoken_rw)
         w = max(2.0, float(len(clean)) + 1.5)
         if rw.endswith((".", "!", "?")):
             w += 3.5
@@ -168,13 +170,13 @@ def synthesize_to_mp3(
     config_path: Path,
     words_out: Path | None = None,
 ) -> None:
-    """Synthesize plain-text narration into a 192 kbps MP3 file + exact chunk/word timing JSON."""
+    """Synthesize plain-text narration into a 192 kbps MP3 file + exact sentence/word timing JSON."""
     if not script_path.is_file():
         raise FileNotFoundError(f"Script file not found: {script_path}")
 
     text = script_path.read_text(encoding="utf-8").strip()
-    chunks = split_into_chunks(text)
-    if not chunks:
+    chunk_items = split_into_chunks_with_breaks(text)
+    if not chunk_items:
         raise ValueError(f"Script file is empty: {script_path}")
 
     cfg = load_voice_config(config_path)
@@ -182,7 +184,8 @@ def synthesize_to_mp3(
     voices_path = _resolve_repo_path(cfg["voices_path"])
     lang = cfg.get("lang", "en-us")
     speed = float(cfg.get("speed", 0.98))
-    pause_seconds = float(cfg.get("pause_seconds", 0.25))
+    para_pause = float(cfg.get("pause_seconds", 0.25))
+    sent_pause = min(0.14, para_pause * 0.55)
 
     start_time = time.perf_counter()
     kokoro = Kokoro(str(model_path), str(voices_path))
@@ -197,7 +200,7 @@ def synthesize_to_mp3(
     sample_rate: int | None = None
     cur_sample = 0
 
-    for idx, chunk in enumerate(chunks):
+    for idx, (chunk, is_para_end) in enumerate(chunk_items):
         spoken_chunk = normalize_tts_pronunciation(chunk)
         samples, sr = kokoro.create(spoken_chunk, voice=blended_voice, speed=speed, lang=lang)
         if sample_rate is None:
@@ -208,13 +211,14 @@ def synthesize_to_mp3(
         seg = np.asarray(samples, dtype=np.float32)
         c_start = cur_sample / float(sample_rate)
         c_end = (cur_sample + len(seg)) / float(sample_rate)
-        chunk_records.append({"text": chunk, "start": round(c_start, 4), "end": round(c_end, 4)})
+        chunk_records.append({"i": idx, "text": chunk, "start": round(c_start, 4), "end": round(c_end, 4)})
         word_records.extend(_chunk_word_spans(chunk, c_start, c_end))
         audio_segments.append(seg)
         cur_sample += len(seg)
 
-        if idx < len(chunks) - 1 and pause_seconds > 0:
-            pause_samples = int(round(sample_rate * pause_seconds))
+        if idx < len(chunk_items) - 1:
+            gap = para_pause if is_para_end else sent_pause
+            pause_samples = int(round(sample_rate * gap))
             if pause_samples > 0:
                 audio_segments.append(np.zeros(pause_samples, dtype=np.float32))
                 cur_sample += pause_samples
@@ -262,7 +266,7 @@ def synthesize_to_mp3(
         }
         words_out.write_text(json.dumps(payload, indent=1), encoding="utf-8")
     print(
-        f"Synthesized {len(chunks)} chunk(s) -> {output_mp3} "
+        f"Synthesized {len(chunk_items)} chunk(s) -> {output_mp3} "
         f"(audio={audio_duration:.2f}s, synth_time={elapsed:.2f}s)"
         + (f", words -> {words_out}" if words_out is not None else "")
     )

@@ -12,6 +12,7 @@ import os
 from functools import lru_cache
 import cairo
 from .anim import clamp, ease
+from .motion import stable_hash
 from .draw import (
     DRAW, ICONS, setc, mix, rrect, fit, put_lines, color_of, pastel_palette,
     draw_emphasis_overlay, glow_stroke, _begin, _glow_rr, card, text_width, set_font, poly_at, arrowhead,
@@ -614,6 +615,24 @@ def _code_state(d, t, n):
     return vis_n, set(cur_hl), hl_top, hl_span, line_fade
 
 
+def compute_code_layout(lines, w, h, mono_font="JetBrains Mono", hl=()):
+    """Compute line height and optimal readable font size (targeting 28px+ when lines fit)."""
+    hdr = 38.0
+    n = max(1, len(lines))
+    body_h = h - hdr - 22.0
+    lh = min(44.0, body_h / n)
+    fsize = max(14, min(29, int(lh * 0.68)))
+    max_text_w = max(80.0, w - 56.0)
+    hl_set = set(hl or ())
+    if lines:
+        while fsize > 11:
+            widest = max(text_width(mono_font, fsize, i in hl_set, ln) for i, ln in enumerate(lines))
+            if widest <= max_text_w:
+                break
+            fsize -= 1
+    return lh, fsize
+
+
 def draw_code(ctx, th, o, v):
     """Rock-steady 1.0x terminal block with progressive line reveal & smoothly sliding highlight bar."""
     d = o.data
@@ -643,16 +662,7 @@ def draw_code(ctx, th, o, v):
     n = max(1, len(lines))
     prog = clamp(v.progress)
     vis_n, hl, hl_top, hl_span, line_fade = _code_state(d, v.t, len(lines))
-    body_h = h - hdr - 22
-    lh = min(34.0, body_h / n)
-    fsize = max(14, min(23, int(lh * 0.68)))
-    max_text_w = max(80.0, w - 56.0)
-    if lines:
-        while fsize > 11:
-            widest = max(text_width(th.mono, fsize, i in hl, ln) for i, ln in enumerate(lines))
-            if widest <= max_text_w:
-                break
-            fsize -= 1
+    lh, fsize = compute_code_layout(lines, w, h, th.mono, hl)
     ctx.save()
     ctx.rectangle(x + 8, y + hdr, w - 16, h - hdr - 4)
     ctx.clip()
@@ -842,12 +852,13 @@ def draw_image(ctx, th, o, v):
     dw, dh = w, h
     # Smooth idle breathing, gentle sway, and active focus/highlight lift
     live_sc = 1.0
+    sh = stable_hash(o.id) % 7
     if d.get("breathe"):
-        live_sc *= 1.0 + 0.024 * math.sin(v.t * 2.1 + (hash(o.id) % 7))
+        live_sc *= 1.0 + 0.024 * math.sin(v.t * 2.1 + sh)
     if live_sc != 1.0:
         ctx.scale(live_sc, live_sc)
     if d.get("sway"):
-        ctx.rotate(math.radians(1.6 * math.sin(v.t * 1.65 + (hash(o.id) % 7))))
+        ctx.rotate(math.radians(1.6 * math.sin(v.t * 1.65 + sh)))
     if path and os.path.isfile(path):
         try:
             surf = _load_image_surface(os.path.abspath(path), bool(d.get("remove_bg", False)))
@@ -1015,25 +1026,34 @@ def draw_pill(ctx, th, o, v):
         cx_off = 1880.0 - (o.x + v.dx + pw / 2.0)
     if abs(cx_off) > 0.5:
         ctx.translate(cx_off, 0.0)
-    # subtle flat 2px bottom shadow (6% opacity)
-    rrect(ctx, -pw / 2.0, -ph / 2.0 + 2.0, pw, ph, rad)
-    setc(ctx, (0, 0, 0), 0.06 * a); ctx.fill()
+    # subtle flat 2px bottom shadow (or elevated shadow during 'lift' emphasis)
+    if v.emph_mode == "lift" and v.emph_prog > 0.01:
+        lp = clamp(v.emph_prog)
+        for sp, oy, sa in ((5.0 * lp, 9.0 * lp, 0.08), (2.0 * lp, 5.0 * lp, 0.11)):
+            rrect(ctx, -pw / 2.0 - sp * 0.5, -ph / 2.0 + oy, pw + sp, ph + sp * 0.3, rad + sp * 0.25)
+            setc(ctx, (0, 0, 0), sa * a); ctx.fill()
+    else:
+        rrect(ctx, -pw / 2.0, -ph / 2.0 + 2.0, pw, ph, rad)
+        setc(ctx, (0, 0, 0), 0.06 * a); ctx.fill()
     # fill & crisp 1.5px flat editorial border
     rrect(ctx, -pw / 2.0, -ph / 2.0, pw, ph, rad)
     filled = bool(d.get("filled", False))
     if filled:
-        setc(ctx, col, a); ctx.fill_preserve()
+        fill_f = mix(col, th.fg, 0.12 * clamp(v.emph_prog)) if (v.emph_mode == "tint" and v.emph_prog > 0.01) else col
+        setc(ctx, fill_f, a); ctx.fill_preserve()
         txt_col = (1.0, 1.0, 1.0)
         b_col = mix(col, th.fg, 0.14)
     else:
-        bg_c, bdr_p, _ = pastel_palette(th, d.get("style") or "default")
+        bg_c, bdr_p, ac_p = pastel_palette(th, d.get("style") or "default")
+        if v.emph_mode == "tint" and v.emph_prog > 0.01:
+            bg_c = mix(bg_c, col or ac_p, 0.14 * clamp(v.emph_prog))
         setc(ctx, bg_c, a); ctx.fill_preserve()
         txt_col = th.fg
         b_col = col if (v.glow > 0.08 or morphed) else bdr_p
     setc(ctx, b_col, 0.96 * a)
     ctx.set_line_width(2.2 if (v.glow > 0.08 or morphed) else 1.5); ctx.stroke()
     if v.emph_mode:
-        draw_emphasis_overlay(ctx, th, -pw / 2.0, -ph / 2.0, pw, ph, rad, col, a, v.emph_mode, v.emph_prog)
+        draw_emphasis_overlay(ctx, th, -pw / 2.0, -ph / 2.0, pw, ph, rad, col, a, v.emph_mode, v.emph_prog, t=v.t)
     set_font(ctx, font, s1, not mono)
     cy0 = -(len(l1) - 1) * lh1 / 2.0
     for i, ln in enumerate(l1):
@@ -1060,8 +1080,17 @@ def draw_stripe_card(ctx, th, o, v):
     if morphed and base_col != col:
         fill_c = mix(fill_c, col, 0.09)
         bdr_c = col
-    # 1. Subtle flat bottom shadow (2px Y, 6% opacity) — zero muddy drop shadow
-    rrect(ctx, x, y + 2.0, w, h, rad); setc(ctx, (0, 0, 0), 0.06 * a); ctx.fill()
+    if v.emph_mode == "tint" and v.emph_prog > 0.01:
+        tint_target = th.accent if st_name in ("slate", "default") else col
+        fill_c = mix(fill_c, tint_target, 0.16 * clamp(v.emph_prog))
+    # 1. Subtle flat bottom shadow (or soft elevated shadow during 'lift' emphasis)
+    if v.emph_mode == "lift" and v.emph_prog > 0.01:
+        lp = clamp(v.emph_prog)
+        for sp, oy, sa in ((5.0 * lp, 10.0 * lp, 0.08), (2.0 * lp, 6.0 * lp, 0.11)):
+            rrect(ctx, x - sp * 0.5, y + oy, w + sp, h + sp * 0.35, rad + sp * 0.25)
+            setc(ctx, (0, 0, 0), sa * a); ctx.fill()
+    else:
+        rrect(ctx, x, y + 2.0, w, h, rad); setc(ctx, (0, 0, 0), 0.06 * a); ctx.fill()
     # 2. Semantic pastel surface + crisp 1.5px stroke (2.4px accent border when active/spotlighted)
     rrect(ctx, x, y, w, h, rad); setc(ctx, fill_c, a); ctx.fill_preserve()
     active = v.glow > 0.08 or morphed
@@ -1069,7 +1098,7 @@ def draw_stripe_card(ctx, th, o, v):
     setc(ctx, b_col, (0.98 if active else 0.90) * a)
     ctx.set_line_width(2.4 if active else 1.5); ctx.stroke()
     if v.emph_mode:
-        draw_emphasis_overlay(ctx, th, x, y, w, h, rad, col, a, v.emph_mode, v.emph_prog)
+        draw_emphasis_overlay(ctx, th, x, y, w, h, rad, col, a, v.emph_mode, v.emph_prog, t=v.t)
     # 4. Optional monospace chip badge in top-right
     chip = d.get("chip")
     if chip:

@@ -9,7 +9,10 @@ from .props import PROPS, PROP_NAMES
 W, H = 1920, 1080
 CX0, CY0, CW, CH = 120, 210, 1680, 780          # content area (below the slide title)
 CELL_W, CELL_H = CW / 12.0, CH / 6.0             # 12 x 6 grid
-TEMPLATES = ("title", "diagram", "list", "compare", "chart", "takeaway", "scene", "pipeline", "timeline")
+TEMPLATES = (
+    "title", "diagram", "list", "compare", "chart", "takeaway", "scene", "pipeline", "timeline",
+    "full_diagram", "big_stat", "before_after", "flow_ltr", "terminal_focus", "annotated_hero", "recap_grid",
+)
 DEFAULT_SIZE = {"box": (3.0, 1.6), "node": (1.5, 1.5), "icon": (1.0, 1.0), "text": (4.0, 0.6), "stat": (3.0, 1.8)}
 
 
@@ -45,12 +48,14 @@ def t_title(sc, spec):
     if spec.get("icon"):
         _check_icon(sc, spec["icon"], "title icon")
         sc.add(Obj("icon", "icon", 960, 250, 130, 130, show="start", icon=spec["icon"], style="accent"))
-    sc.add(Obj("title", "text", 960, 470 if not spec.get("icon") else 520, show="start",
-               text=spec.get("title", ""), size=104, bold=True, color="fg", align="center", max_w=1560, max_h=250))
+    title_txt = spec.get("title", "")
+    rule_y = 665 if len(title_txt) > 26 else 630
+    sc.add(Obj("title", "text", 960, 460 if not spec.get("icon") else 505, show="start",
+               text=title_txt, size=104, bold=True, color="fg", align="center", max_w=1560, max_h=240))
     if spec.get("subtitle"):
-        sc.add(Obj("subtitle", "text", 960, 700, show="start", text=spec["subtitle"], size=42, color="muted",
+        sc.add(Obj("subtitle", "text", 960, rule_y + 72, show="start", text=spec["subtitle"], size=42, color="muted",
                    align="center", max_w=1400, max_h=140))
-    sc.add(Obj("_rule", "rule", 960, 640, 140, 7, show="start", sticky=True, z=0, color="accent", center=True))
+    sc.add(Obj("_rule", "rule", 960, rule_y, 140, 7, show="start", sticky=True, z=0, color="accent", center=True))
 
 
 # ----------------------------------------------------------- diagram ----
@@ -634,6 +639,11 @@ def t_scene(sc, spec):
     cam.init["dx"], cam.init["dy"] = 960.0, 540.0
     sc.add(cam)
     sc.cam = cam
+    # Delegate to named semantic layout builder when 'layout' is set and no manual 'elements' are provided
+    lay = spec.get("layout")
+    if lay in LAYOUT_BUILDERS and not spec.get("elements"):
+        LAYOUT_BUILDERS[lay](sc, spec, with_title=False)
+        return
     pending = [dict(e) for e in spec.get("elements", [])]
     for _ in range(6):
         nxt = []
@@ -732,8 +742,259 @@ def t_timeline(sc, spec):
         sc.step_order.append(str(i))
     sc.alias["all"] = [x for i in range(n) for x in sc.alias[str(i)]]
 
-BUILDERS = {"title": t_title, "diagram": t_diagram, "list": t_list, "compare": t_compare,
-            "chart": t_chart, "takeaway": t_takeaway, "scene": t_scene, "pipeline": t_pipeline, "timeline": t_timeline}
+
+# ---------------------------------------------------------- v8.1 Layout Library ----
+def _init_layout_cam(sc, spec, with_title=True):
+    if with_title and spec.get("title"):
+        _title_block(sc, spec)
+    if sc.cam is None:
+        cam = Obj("_camera", "camera", 960, 540, show="hidden")
+        cam.init["dx"], cam.init["dy"] = 960.0, 540.0
+        sc.add(cam)
+        sc.cam = cam
+
+
+def _add_card_obj(sc, eid, x, y, w, h, item, default_style="default", show="beat"):
+    ic = item.get("icon") or "check"
+    _check_icon(sc, ic, f"card '{eid}'")
+    o = Obj(
+        eid, "card", x * U, y * U, w * U, h * U, show=item.get("show", show), z=2,
+        label=item.get("label", eid), sub=item.get("sub", ""), icon=ic,
+        chip=item.get("chip", ""), style=item.get("style", default_style),
+    )
+    sc.add(o)
+    return o
+
+
+def t_full_diagram(sc, spec, with_title=True):
+    """Full-width 2-to-6 node card topology spanning the 16:9 canvas with clean connectors."""
+    _init_layout_cam(sc, spec, with_title=with_title)
+    nodes = spec.get("nodes") or spec.get("cards") or []
+    if not nodes:
+        sc.err("full_diagram needs 'nodes' or 'cards' list")
+        return
+    n = min(len(nodes), 6)
+    cols = min(3, n)
+    rows = (n + cols - 1) // cols
+    cw = 4.2 if cols <= 3 else 3.4
+    ch = 2.05 if rows <= 2 else 1.75
+    gx = 1.15 if cols == 3 else 1.8
+    gy = 0.85
+    tot_w = cols * cw + (cols - 1) * gx
+    x0 = 8.0 - tot_w / 2.0 + cw / 2.0
+    y0 = 5.35 - ((rows - 1) * (ch + gy)) / 2.0
+    ids = []
+    for i, item in enumerate(nodes[:n]):
+        r, c = divmod(i, cols)
+        nid = item.get("id") or f"n{i}"
+        _add_card_obj(sc, nid, x0 + c * (cw + gx), y0 + r * (ch + gy), cw, ch, item,
+                      default_style="accent" if i == 0 else "default", show="start" if i == 0 else "beat")
+        ids.append(nid)
+        sc.step_order.append(nid)
+    for cn in spec.get("connectors", []):
+        cid = cn.get("id") or f"c_{cn.get('from')}_{cn.get('to')}"
+        a, b = sc.by_id.get(cn.get("from")), sc.by_id.get(cn.get("to"))
+        if a and b:
+            sc.add(Obj(cid, "connector", 0, 0, show=cn.get("show", "beat"), z=1,
+                       pts=_route(a, b, cn.get("route", "straight")), label=cn.get("label", ""),
+                       dashed=cn.get("dashed", False), arrow=cn.get("arrow", "end"),
+                       route=cn.get("route", "straight"), style=cn.get("style", "accent"),
+                       **{"from": cn["from"], "to": cn["to"]}))
+    sc.alias["all"] = ids
+
+
+def t_big_stat(sc, spec, with_title=True):
+    """Hero KPI/stat focal callout centered above 2-3 supporting insight cards."""
+    _init_layout_cam(sc, spec, with_title=with_title)
+    st = spec.get("hero_stat") or spec.get("stat") or {}
+    val = float(st.get("value", 99))
+    st_o = Obj(
+        st.get("id", "hero_stat"), "stat", 8.0 * U, 3.85 * U, 5.4 * U, 2.2 * U, show=st.get("show", "beat"), z=3,
+        value=val, unit=st.get("unit", "%"), label=st.get("label", "Key Metric"),
+        decimals=int(st.get("decimals", 0)), thousands=bool(st.get("thousands", True)),
+        style=st.get("style", "accent"),
+    )
+    sc.add(st_o)
+    cards = (spec.get("cards") or spec.get("points") or [])[:3]
+    if cards:
+        cw, ch, gap = 4.3, 1.9, 0.75
+        tot = len(cards) * cw + (len(cards) - 1) * gap
+        x0 = 8.0 - tot / 2.0 + cw / 2.0
+        for i, item in enumerate(cards):
+            cid = item.get("id") or f"k{i}"
+            c_o = _add_card_obj(sc, cid, x0 + i * (cw + gap), 6.95, cw, ch, item, show="beat")
+            cn_id = f"c_stat_{cid}"
+            sc.add(Obj(cn_id, "connector", 0, 0, show="beat", z=1, pts=_route(st_o, c_o, "ortho"),
+                       label=item.get("link", ""), arrow="end", route="ortho", style="accent", auto_sync=True,
+                       **{"from": st_o.id, "to": cid}))
+            sc.alias[cid] = [cid, cn_id]
+            sc.step_order.append(cid)
+
+
+def t_before_after(sc, spec, with_title=True):
+    """Split semantic Before vs After cards connected by a central transition arrow."""
+    _init_layout_cam(sc, spec, with_title=with_title)
+    bef = spec.get("before") or {}
+    aft = spec.get("after") or {}
+    b_o = _add_card_obj(sc, bef.get("id", "before_card"), 4.2, 5.3, 5.1, 3.3,
+                        {"icon": bef.get("icon", "cross"), "label": bef.get("label", "Before"),
+                         "sub": bef.get("sub", ""), "chip": bef.get("chip", "OLD"), "style": bef.get("style", "warn")},
+                        show="start")
+    a_o = _add_card_obj(sc, aft.get("id", "after_card"), 11.8, 5.3, 5.1, 3.3,
+                        {"icon": aft.get("icon", "check"), "label": aft.get("label", "After"),
+                         "sub": aft.get("sub", ""), "chip": aft.get("chip", "NEW"), "style": aft.get("style", "good")},
+                        show="beat")
+    c_id = spec.get("connector_id", "c_upgrade")
+    sc.add(Obj(c_id, "connector", 0, 0, show="beat", z=2, pts=_route(b_o, a_o, "straight"),
+               label=spec.get("bridge_label", "Upgrade"), arrow="end", style="good",
+               **{"from": b_o.id, "to": a_o.id}))
+
+
+def t_flow_ltr(sc, spec, with_title=True):
+    """Left-to-right 2-to-4 stage pastel card pipeline with labeled flow connectors."""
+    _init_layout_cam(sc, spec, with_title=with_title)
+    stages = spec.get("stages") or spec.get("cards") or []
+    n = max(1, min(len(stages), 4))
+    gap = 1.05
+    cw = min(3.25, (13.8 - gap * (n - 1)) / n)
+    ch = 2.35
+    tot = n * cw + (n - 1) * gap
+    x0 = 8.0 - tot / 2.0 + cw / 2.0
+    ids = []
+    for i, st in enumerate(stages[:n]):
+        sid = st.get("id") or f"s{i}"
+        _add_card_obj(sc, sid, x0 + i * (cw + gap), 5.35, cw, ch, st,
+                      default_style="accent" if i == n - 1 else "blue", show="start" if i == 0 else "beat")
+        ids.append(sid)
+        sc.step_order.append(sid)
+    for i in range(len(ids) - 1):
+        a, b = sc.by_id[ids[i]], sc.by_id[ids[i + 1]]
+        lbl = (stages[i + 1].get("edge") or stages[i].get("edge") or "")
+        cn_id = f"c{i}"
+        sc.add(Obj(cn_id, "connector", 0, 0, show="beat", z=1, pts=_route(a, b, "straight"),
+                   label=lbl, arrow="end", style="accent", auto_sync=True, **{"from": ids[i], "to": ids[i + 1]}))
+        sc.alias[ids[i + 1]] = [ids[i + 1], cn_id]
+    sc.alias["all"] = ids
+
+
+def t_terminal_focus(sc, spec, with_title=True):
+    """Wide 1.0x locked terminal (8.8u) paired with compact right-side annotation card/pill."""
+    _init_layout_cam(sc, spec, with_title=with_title)
+    lines = spec.get("lines") or []
+    term_o = Obj(
+        spec.get("terminal_id", "term"), "code", 5.2 * U, 5.25 * U, 8.2 * U, 4.7 * U,
+        show="start", z=2, lines=lines, label=spec.get("terminal_label", "terminal"),
+        highlight_lines=spec.get("highlight_lines", []), visible_lines=spec.get("visible_lines"),
+        style="accent",
+    )
+    sc.add(term_o)
+    note = spec.get("note") or spec.get("card") or {"icon": "terminal", "label": "Command Output", "sub": "verified at runtime"}
+    _add_card_obj(sc, note.get("id", "note_card"), 12.6, 5.25, 4.4, 2.3, note, default_style="blue", show="beat")
+
+
+def t_annotated_hero(sc, spec, with_title=True):
+    """Centered large prop, hero card, or image surrounded by clean radial callout/explanation cards."""
+    _init_layout_cam(sc, spec, with_title=with_title)
+    hero = spec.get("hero") or {}
+    hid = hero.get("id", "hero_obj")
+    if hero.get("asset") or hero.get("src"):
+        from .assets_plan import resolve_manifest_asset
+        src = hero.get("src") or resolve_manifest_asset(hero["asset"])[0]
+        h_o = Obj(hid, "image", 8.0 * U, 5.2 * U, 4.4 * U, 3.1 * U, show="start", z=2, src=src, float=True)
+    else:
+        from .prop_engine import load_json_prop
+        pname = hero.get("prop", "computer")
+        if pname in PROPS or load_json_prop(pname) is not None:
+            h_o = Obj(hid, "prop", 8.0 * U, 5.2 * U, 3.6 * U, 3.0 * U, show="start", z=2, prop=pname, float=True)
+        elif pname in ICONS or hero.get("icon"):
+            ic = hero.get("icon") or pname
+            h_o = Obj(hid, "card", 8.0 * U, 5.2 * U, 3.4 * U, 2.5 * U, show="start", z=2,
+                      icon=ic, label=hero.get("label", ic.title()), sub=hero.get("sub", "Core Component"), style="accent")
+        else:
+            sc.err(f"annotated_hero: unknown prop '{pname}'")
+            return
+    sc.add(h_o)
+    spots = [[3.1, 3.9], [12.9, 3.9], [3.1, 6.9], [12.9, 6.9]]
+    for i, item in enumerate((spec.get("notes") or spec.get("cards") or [])[:4]):
+        cid = item.get("id") or f"ann{i}"
+        cx, cy = spots[i]
+        c_o = _add_card_obj(sc, cid, cx, cy, 4.0, 1.85, item, default_style="blue", show="beat")
+        cn_id = f"c_ann_{i}"
+        sc.add(Obj(cn_id, "connector", 0, 0, show="beat", z=1, pts=_route(h_o, c_o, "straight"),
+                   label=item.get("link", ""), arrow="end", style="accent", auto_sync=True, **{"from": hid, "to": cid}))
+        sc.alias[cid] = [cid, cn_id]
+        sc.step_order.append(cid)
+
+
+def t_recap_grid(sc, spec, with_title=True):
+    """Balanced 2x2 or 2x3 technical recap cards (never a channel logo or Subscribe card)."""
+    _init_layout_cam(sc, spec, with_title=with_title)
+    items = (spec.get("cards") or spec.get("items") or [])[:6]
+    if not items:
+        sc.err("recap_grid needs 'cards' list")
+        return
+    cols = 2 if len(items) <= 4 else 3
+    rows = (len(items) + cols - 1) // cols
+    cw = 5.4 if cols == 2 else 4.3
+    ch = 2.3 if rows == 2 else 3.2
+    gx, gy = 0.85, 0.75
+    tot_w = cols * cw + (cols - 1) * gx
+    x0 = 8.0 - tot_w / 2.0 + cw / 2.0
+    y0 = 5.35 - ((rows - 1) * (ch + gy)) / 2.0
+    ids = []
+    for i, it in enumerate(items):
+        r, c = divmod(i, cols)
+        cid = it.get("id") or f"r{i}"
+        _add_card_obj(sc, cid, x0 + c * (cw + gx), y0 + r * (ch + gy), cw, ch, it,
+                      default_style="good" if i == len(items) - 1 else "blue", show="start" if i == 0 else "beat")
+        ids.append(cid)
+        sc.step_order.append(cid)
+    sc.alias["all"] = ids
+
+
+LAYOUT_BUILDERS = {
+    "full_diagram": t_full_diagram,
+    "big_stat": t_big_stat,
+    "before_after": t_before_after,
+    "flow_ltr": t_flow_ltr,
+    "terminal_focus": t_terminal_focus,
+    "annotated_hero": t_annotated_hero,
+    "recap_grid": t_recap_grid,
+}
+
+
+def infer_scene_layout(sc_spec):
+    """Classify a scene's structural layout for episode diversity reporting."""
+    tpl = sc_spec.get("template", "scene")
+    if sc_spec.get("layout"):
+        return str(sc_spec["layout"])
+    if tpl != "scene":
+        return tpl
+    els = sc_spec.get("elements") or []
+    kinds = {el.get("type") for el in els}
+    if "code" in kinds:
+        code_el = next((el for el in els if el.get("type") == "code"), {})
+        cw = (code_el.get("size") or [5.6])[0]
+        return "terminal_focus" if cw >= 7.5 else "dual_terminal"
+    if "stat" in kinds:
+        return "big_stat"
+    xs = [float((el.get("at") or [8.0])[0]) for el in els if el.get("type") not in ("pill", "text")]
+    if xs and max(xs) - min(xs) >= 6.0 and len(els) <= 3:
+        return "before_after"
+    if "stack" in kinds and len(els) >= 4:
+        return "recap_grid"
+    if len(els) >= 4:
+        return "full_diagram"
+    if "image" in kinds or "prop" in kinds:
+        return "annotated_hero"
+    return "scene"
+
+
+BUILDERS = {
+    "title": t_title, "diagram": t_diagram, "list": t_list, "compare": t_compare,
+    "chart": t_chart, "takeaway": t_takeaway, "scene": t_scene, "pipeline": t_pipeline, "timeline": t_timeline,
+    **LAYOUT_BUILDERS,
+}
 
 
 def build_scene(spec, theme, duration):

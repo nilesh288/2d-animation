@@ -1,1 +1,1 @@
-{"name": "studio", "look": "studio", "dim": 0.52, "bg": "#FAF9F6", "panel": "#FFFFFF", "border": "#CBD5E1", "fg": "#0F172A", "muted": "#64748B", "accent": "#2563EB", "accent2": "#0284C7", "good": "#059669", "warn": "#D97706", "font": "Inter", "mono": "JetBrains Mono", "dots": false}
+{"name": "studio", "look": "studio", "dim": 0.52, "bg": "#FAF9F6", "panel": "#FFFFFF", "border": "#CBD5E1", "fg": "#0F172A", "muted": "#475569", "accent": "#2563EB", "accent2": "#0284C7", "good": "#059669", "warn": "#D97706", "font": "Inter", "mono": "JetBrains Mono", "dots": false}

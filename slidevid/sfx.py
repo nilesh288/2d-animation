@@ -51,7 +51,7 @@ def synthesize_sfx_track(spec, tl, out_wav):
     prev_major = None
     for idx, ts in enumerate(tl.get("scenes", [])):
         sc = scene_by_id.get(ts["id"], {})
-        major_key = sc.get("chapter_num") or sc.get("chapter") or ts["id"]
+        major_key = sc.get("chapter_num") or sc.get("chapter") or "_default_chapter"
         if idx > 0 and ts["start"] > 0.25 and major_key != prev_major:
             mix_at(ts["start"], whoosh)
         prev_major = major_key

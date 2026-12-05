@@ -242,6 +242,7 @@ def draw_emitters(ctx, th, sc, t, emitters):
             R = math.hypot(tx - sx, ty - sy)
         else:
             R = e.get("reach_px", 3.2 * U)
+        R = min(R, max(24.0, sx - 16.0), max(24.0, 1904.0 - sx), max(24.0, sy - 16.0), max(24.0, 1064.0 - sy))
         col = color_of(th, e.get("style", "accent")) if e.get("style", "accent") != "default" else th.accent
         k = 0
         while True:

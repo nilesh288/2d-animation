@@ -136,8 +136,57 @@ def render_storyboard(spec, tl, project_dir, out_png=None, max_shots=9):
     return out_png, len(picked)
 
 
-def run_qa(video_path):
-    """Runs FFprobe + FFmpeg blackdetect + ebur128 loudness check on a rendered MP4."""
+def analyze_video_motion(video_path, sample_fps=4):
+    """Inspect real rendered frame-to-frame pixel change across the MP4 (returns idle_pct, max_idle_run_sec)."""
+    try:
+        import numpy as np
+    except ImportError:
+        return {"idle_pct": None, "max_idle_run_sec": None}
+    w, h = 960, 540
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-i", video_path,
+        "-vf", f"fps={sample_fps},scale={w}:{h},format=gray",
+        "-f", "rawvideo", "-pix_fmt", "gray", "-",
+    ]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    frame_bytes = w * h
+    prev = None
+    total_pairs = 0
+    idle_pairs = 0
+    cur_idle = 0
+    max_idle = 0
+    # 10 changed pixels at 960x540 ~= 40 changed pixels at 1920x1080
+    min_changed_px = 10
+    try:
+        while True:
+            buf = proc.stdout.read(frame_bytes)
+            if len(buf) < frame_bytes:
+                break
+            cur = np.frombuffer(buf, dtype=np.uint8)
+            if prev is not None:
+                changed = int(np.count_nonzero(np.abs(cur.astype(np.int16) - prev.astype(np.int16)) > 6))
+                total_pairs += 1
+                if changed < min_changed_px:
+                    idle_pairs += 1
+                    cur_idle += 1
+                    if cur_idle > max_idle:
+                        max_idle = cur_idle
+                else:
+                    cur_idle = 0
+            prev = cur
+    finally:
+        if proc.stdout:
+            proc.stdout.close()
+        proc.wait()
+    if total_pairs == 0:
+        return {"idle_pct": 0.0, "max_idle_run_sec": 0.0}
+    idle_pct = round(100.0 * idle_pairs / total_pairs, 1)
+    max_idle_sec = round(max_idle / float(sample_fps), 2)
+    return {"idle_pct": idle_pct, "max_idle_run_sec": max_idle_sec}
+
+
+def run_qa(video_path, check_motion=True):
+    """Runs FFprobe + FFmpeg blackdetect + ebur128 loudness + pixel motion check on a rendered MP4."""
     if not os.path.isfile(video_path):
         return {"ok": False, "error": f"file not found: {video_path}"}
     info = {"ok": True, "path": video_path, "warnings": []}
@@ -182,17 +231,66 @@ def run_qa(video_path):
             info["true_peak"] = float(m_tp[-1])
             if info["true_peak"] > -0.5:
                 info["warnings"].append(f"true peak {info['true_peak']:.1f} dBFS is close to clipping (target <= -1.0)")
+    info["idle_pct"] = None
+    info["max_idle_run_sec"] = None
+    if check_motion:
+        mot = analyze_video_motion(video_path)
+        info["idle_pct"] = mot.get("idle_pct")
+        info["max_idle_run_sec"] = mot.get("max_idle_run_sec")
+        if info["max_idle_run_sec"] is not None and info["max_idle_run_sec"] > 6.0:
+            info["warnings"].append(f"idle stretch of {info['max_idle_run_sec']:.1f}s (>6.0s pixel-motion limit)")
+        if info["idle_pct"] is not None and info["idle_pct"] > 50.0:
+            info["warnings"].append(f"{info['idle_pct']:.1f}% idle-only frames (>50% limit)")
     return info
 
 
+def _measure_loudnorm(audio=None, sfx_wav=None, music=None):
+    """Run pass-1 FFmpeg loudnorm analysis on the finite mix so pass-2 lands within +/-0.5 LU of -14 LUFS."""
+    has_v = bool(audio and os.path.isfile(audio))
+    has_s = bool(sfx_wav and os.path.isfile(sfx_wav))
+    if not (has_v or has_s):
+        return None
+    cmd = ["ffmpeg", "-hide_banner", "-y"]
+    fparts, mix_inputs = [], []
+    idx = 0
+    if has_v:
+        cmd += ["-i", audio]
+        fparts.append(f"[{idx}:a]acompressor=threshold=-20dB:ratio=4:attack=5:release=100:makeup=4dB,alimiter=limit=0.89:attack=2:release=50[v]")
+        mix_inputs.append("[v]")
+        idx += 1
+    if has_s:
+        cmd += ["-i", sfx_wav]
+        fparts.append(f"[{idx}:a]volume=0.22[s]")
+        mix_inputs.append("[s]")
+        idx += 1
+    if len(mix_inputs) > 1:
+        fparts.append(f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=first:dropout_transition=2:normalize=0[mix]")
+        last = "[mix]"
+    else:
+        last = mix_inputs[0]
+    fparts.append(f"{last}loudnorm=I=-14:TP=-1.0:LRA=11:print_format=json")
+    cmd += ["-filter_complex", ";".join(fparts), "-f", "null", "-"]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        m = re.search(r"\{\s*\"input_i\"\s*:[\s\S]*?\}", res.stderr)
+        if not m:
+            return None
+        import json as _json
+        return _json.loads(m.group(0))
+    except Exception:
+        return None
+
+
 def append_audio_mux_args(cmd, audio=None, sfx_wav=None, music=None, loudnorm=True):
-    """Appends YouTube-ready audio mixing (-14 LUFS loudnorm, voice compression, music ducking) to an FFmpeg mux cmd."""
+    """Appends YouTube-ready audio mixing (2-pass -14 LUFS loudnorm, 48kHz AAC, music ducking) to FFmpeg cmd."""
     has_v = bool(audio and os.path.isfile(audio))
     has_s = bool(sfx_wav and os.path.isfile(sfx_wav))
     has_m = bool(music and os.path.isfile(music))
     if not (has_v or has_s or has_m):
         cmd += ["-c:v", "copy"]
         return cmd
+
+    ln_stats = _measure_loudnorm(audio=audio, sfx_wav=sfx_wav, music=music) if loudnorm else None
 
     idx = 1
     iv = isfx = im = None
@@ -206,15 +304,14 @@ def append_audio_mux_args(cmd, audio=None, sfx_wav=None, music=None, loudnorm=Tr
     fparts = []
     mix_inputs = []
     if has_v:
-        # Broadcast voice polish: gentle compression + pad to video length
-        fparts.append(f"[{iv}:a]acompressor=threshold=-18dB:ratio=3:attack=10:release=120:makeup=2dB,apad[v]")
+        # Broadcast voice polish: gentle compression + soft limiter + pad to video length
+        fparts.append(f"[{iv}:a]acompressor=threshold=-20dB:ratio=4:attack=5:release=100:makeup=4dB,alimiter=limit=0.89:attack=2:release=50,apad[v]")
         mix_inputs.append("[v]")
     if has_s:
         fparts.append(f"[{isfx}:a]volume=0.22[s]")
         mix_inputs.append("[s]")
     if has_m:
         if has_v:
-            # Duck music ~12 dB under voiceover
             fparts.append(f"[{im}:a]volume=0.14[m]")
         else:
             fparts.append(f"[{im}:a]volume=0.35[m]")
@@ -227,14 +324,24 @@ def append_audio_mux_args(cmd, audio=None, sfx_wav=None, music=None, loudnorm=Tr
         last = mix_inputs[0]
 
     if loudnorm:
-        fparts.append(f"{last}loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+        if ln_stats and all(k in ln_stats for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")):
+            ln_expr = (
+                f"loudnorm=I=-14:TP=-1.0:LRA=11:linear=true:"
+                f"measured_I={ln_stats['input_i']}:measured_TP={ln_stats['input_tp']}:"
+                f"measured_LRA={ln_stats['input_lra']}:measured_thresh={ln_stats['input_thresh']}:"
+                f"offset={ln_stats['target_offset']}"
+            )
+        else:
+            ln_expr = "loudnorm=I=-14:TP=-1.0:LRA=11"
+        fparts.append(f"{last}{ln_expr},aresample=48000[aout]")
         out_lbl = "[aout]"
     else:
-        out_lbl = last
+        fparts.append(f"{last}aresample=48000[aout]")
+        out_lbl = "[aout]"
 
     cmd += [
         "-filter_complex", ";".join(fparts),
         "-map", "0:v", "-map", out_lbl,
-        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
+        "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-b:a", "192k", "-shortest",
     ]
     return cmd

@@ -1,0 +1,11 @@
+How edge CDNs intercept ocean-crossing requests in milliseconds.
+
+Without edge caching, every request crosses an entire ocean to origin. Placing an edge POP nearby drops wait time to twelve milliseconds. Warm files serve locally before origin is ever touched.
+
+Your browser sends HTTPS requests to one Anycast IP. Routers hand packets to the nearest BGP POP. The edge terminates TLS locally and checks RAM. Data streams cleanly across the cache pipeline. Only cold misses walk back to the shielded origin.
+
+Hot objects live inside RAM for microsecond reads. Local TLS handshakes skip extra origin round-trips. On-the-fly Brotli compression shrinks egress text payloads. Edge firewalls scrub malformed floods before origin sees them.
+
+Cache-Control headers offload ninety-two percent of origin traffic. Metro viewers see sub-twenty millisecond time to first byte. Origin shields collapse duplicate misses to slash egress bills. Stale-while-error keeps pages online during upstream restarts.
+
+Anycast keeps compute physically close to users. Hashed filenames safely allow year-long cache headers. Origin shields coalesce misses into single pulls. Always verify live cache hits in response headers.

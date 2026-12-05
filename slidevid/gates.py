@@ -9,7 +9,7 @@ Enforces a deterministic 4-stage checklist so no stage proceeds with silent defe
 import json
 import os
 from pathlib import Path
-from .validate import load_spec, validate_spec
+from .validate import load_spec, validate_spec, split_warnings
 from .prop_engine import set_project_dir, validate_prop_spec
 from .post import run_qa
 
@@ -59,21 +59,8 @@ def check_stage_2(project_dir):
     set_project_dir(project_dir)
     spec, _ = load_spec(project_dir)
     errs, warns, _ = validate_spec(spec)
-    # Blocking layout/object/text issues (excluding soft pacing length hints)
-    block_keys = (
-        "overlap", "outside 16:9", "title bar", "bare text", "without a prop",
-        "too long", "words - keep labels punchy", "pill", "overflow",
-        "without any visual change", "without a real visual change",
-        "empty/box-only opening", "empty container",
-        "hook pacing gate", "hybrid diagram gate",
-        "top-right header badge", "baked-in branding/subscribe",
-        "subscribe for more", "1.0x scale", "highlights comment line",
-    )
-    issues = [f"ERROR: {e}" for e in errs]
-    for w in warns:
-        lw = w.lower()
-        if any(k in lw for k in block_keys):
-            issues.append(f"LAYOUT/OBJECT: {w}")
+    blocking, _ = split_warnings(warns)
+    issues = [f"ERROR: {e}" for e in errs] + [f"LAYOUT/OBJECT: {w}" for w in blocking]
     return _print_stage(2, "Layout, Object-First Rules & Text Fit", len(issues) == 0, issues)
 
 

@@ -21,22 +21,21 @@ def expo_out(x):
 
 
 def spring(x, zeta=0.6, cycles=2.0):
-    """Damped spring step response settling cleanly to 1.0 at x >= 1.0."""
+    """Closed-form damped spring step response settling smoothly to exact 1.0."""
     x = clamp(x)
     if x <= 0.0:
         return 0.0
     if x >= 1.0:
         return 1.0
     zeta = max(0.15, min(0.98, float(zeta)))
+    root = math.sqrt(max(1e-4, 1.0 - zeta * zeta))
     wd = 2.0 * math.pi * float(cycles)
-    wn = wd / math.sqrt(max(1e-4, 1.0 - zeta * zeta))
-    env = math.exp(-zeta * wn * x)
-    val = 1.0 - env * (math.cos(wd * x) + (zeta / math.sqrt(1.0 - zeta * zeta)) * math.sin(wd * x))
-    # Ensure smooth settle to exact 1.0 near end
-    end_val = 1.0 - math.exp(-zeta * wn) * (math.cos(wd) + (zeta / math.sqrt(1.0 - zeta * zeta)) * math.sin(wd))
-    if abs(end_val) > 1e-4:
-        val = val / end_val if x > 0.7 else val
-    return val * (1.0 - x) + 1.0 * x if x > 0.85 else val
+    wn = wd / root
+    val = 1.0 - math.exp(-zeta * wn * x) * (math.cos(wd * x) + (zeta / root) * math.sin(wd * x))
+    if x > 0.88:
+        t_end = ss((x - 0.88) / 0.12)
+        val = val + (1.0 - val) * t_end
+    return val
 
 
 def cubic_bezier(x1, y1, x2, y2):

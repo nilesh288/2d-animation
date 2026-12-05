@@ -1,0 +1,229 @@
+{
+  "meta": {
+    "title": "How a Global CDN Cuts Latency in Half",
+    "theme": "studio",
+    "fps": 30,
+    "resolution": [1920, 1080],
+    "wpm": 150,
+    "captions": false,
+    "topic_badge": false,
+    "progress_bar": false,
+    "sfx": true
+  },
+  "scenes": [
+    {
+      "id": "s01",
+      "chapter": "CH1: THE ORIGIN BOTTLENECK",
+      "chapter_num": "01",
+      "template": "title",
+      "title": "How a Global CDN Delivers Assets Fast",
+      "subtitle": "Anycast routing, edge cache hits, and TLS termination close to users",
+      "icon": "globe",
+      "beats": [
+        {
+          "text": "How edge CDNs intercept ocean-crossing requests in milliseconds.",
+          "intent": "highlight",
+          "target": "title",
+          "emphasis": "underline"
+        }
+      ]
+    },
+    {
+      "id": "s02",
+      "chapter": "CH1: THE ORIGIN BOTTLENECK",
+      "chapter_num": "01",
+      "template": "before_after",
+      "title": "Direct Origin Fetch vs Edge Cache Hit",
+      "subtitle": "Eliminate cross-continent TCP handshakes on static media",
+      "before": {
+        "id": "b_direct",
+        "icon": "globe",
+        "label": "Origin Round-Trip",
+        "sub": "180 ms over transoceanic fiber",
+        "chip": "MISS"
+      },
+      "after": {
+        "id": "a_edge",
+        "icon": "server",
+        "label": "Local Edge POP",
+        "sub": "12 ms cache hit from city rack",
+        "chip": "HIT"
+      },
+      "bridge_label": "Edge Cache",
+      "beats": [
+        {
+          "text": "Without edge caching, every request crosses an entire ocean to origin.",
+          "intent": "highlight",
+          "target": "b_direct",
+          "emphasis": "lift"
+        },
+        {
+          "text": "Placing an edge POP nearby drops wait time to twelve milliseconds.",
+          "intent": "reveal",
+          "target": "a_edge"
+        },
+        {
+          "text": "Warm files serve locally before origin is ever touched.",
+          "intent": "connect",
+          "target": "c_upgrade"
+        }
+      ]
+    },
+    {
+      "id": "s03",
+      "chapter": "CH2: REQUEST ROUTING",
+      "chapter_num": "02",
+      "template": "flow_ltr",
+      "title": "Left-to-Right Anycast Request Path",
+      "subtitle": "BGP routes packets to the closest healthy POP automatically",
+      "stages": [
+        {"id": "u_br", "icon": "monitor", "label": "Browser Client", "sub": "HTTPS GET /app.js"},
+        {"id": "bgp_r", "icon": "router", "label": "BGP Anycast", "sub": "Nearest POP IP", "edge": "BGP"},
+        {"id": "edge_c", "icon": "database", "label": "Edge Cache", "sub": "RAM NVMe hit", "edge": "TLS 1.3"},
+        {"id": "org_s", "icon": "server", "label": "Origin Shield", "sub": "Miss fallback", "edge": "Miss"}
+      ],
+      "beats": [
+        {
+          "text": "Your browser sends HTTPS requests to one Anycast IP.",
+          "intent": "highlight",
+          "target": "u_br",
+          "emphasis": "bracket"
+        },
+        {
+          "text": "Routers hand packets to the nearest BGP POP.",
+          "intent": "reveal",
+          "target": "bgp_r"
+        },
+        {
+          "text": "The edge terminates TLS locally and checks RAM.",
+          "intent": "reveal",
+          "target": "edge_c"
+        },
+        {
+          "text": "Data streams cleanly across the cache pipeline.",
+          "intent": "flow",
+          "target": "c0",
+          "packet": "GET"
+        },
+        {
+          "text": "Only cold misses walk back to the shielded origin.",
+          "intent": "reveal",
+          "target": "org_s"
+        }
+      ]
+    },
+    {
+      "id": "s04",
+      "chapter": "CH3: EDGE ARCHITECTURE",
+      "chapter_num": "03",
+      "template": "annotated_hero",
+      "title": "Inside a High-Throughput Edge POP Node",
+      "subtitle": "How NVMe cache tiers, TLS offload, and compression cooperate",
+      "hero": {"id": "pop_srv", "prop": "server", "label": "Edge POP Node", "sub": "NVMe + TLS 1.3"},
+      "notes": [
+        {"id": "n_ram", "icon": "ram", "label": "Hot RAM Tier", "sub": "microsecond reads", "link": "L1"},
+        {"id": "n_tls", "icon": "lock", "label": "Zero-RTT TLS", "sub": "local handshake", "link": "Crypto"},
+        {"id": "n_brotli", "icon": "packet", "label": "Brotli Stream", "sub": "compressed payload", "link": "Egress"},
+        {"id": "n_health", "icon": "shield", "label": "DDoS Scrubbing", "sub": "rate limits at edge", "link": "Filter"}
+      ],
+      "beats": [
+        {
+          "text": "Hot objects live inside RAM for microsecond reads.",
+          "intent": "reveal",
+          "target": "n_ram"
+        },
+        {
+          "text": "Local TLS handshakes skip extra origin round-trips.",
+          "intent": "reveal",
+          "target": "n_tls"
+        },
+        {
+          "text": "On-the-fly Brotli compression shrinks egress text payloads.",
+          "intent": "reveal",
+          "target": "n_brotli"
+        },
+        {
+          "text": "Edge firewalls scrub malformed floods before origin sees them.",
+          "intent": "reveal",
+          "target": "n_health"
+        }
+      ]
+    },
+    {
+      "id": "s05",
+      "chapter": "CH4: MEASURED IMPACT",
+      "chapter_num": "04",
+      "template": "big_stat",
+      "title": "Real Origin Offload & Latency Reduction",
+      "subtitle": "Production cache ratios on static bundles and media",
+      "hero_stat": {"id": "cache_pct", "value": 92, "unit": "%", "label": "Origin Traffic Offloaded", "style": "good"},
+      "cards": [
+        {"id": "st_ttfb", "icon": "bolt", "label": "Sub-20ms TTFB", "sub": "local metro hits", "link": "Speed"},
+        {"id": "st_egress", "icon": "cloud", "label": "10x Less Egress", "sub": "single shield fetch", "link": "Cost"},
+        {"id": "st_uptime", "icon": "check", "label": "Stale-While-Error", "sub": "serves during outages", "link": "Uptime"}
+      ],
+      "beats": [
+        {
+          "text": "Cache-Control headers offload ninety-two percent of origin traffic.",
+          "intent": "count",
+          "target": "cache_pct"
+        },
+        {
+          "text": "Metro viewers see sub-twenty millisecond time to first byte.",
+          "intent": "reveal",
+          "target": "st_ttfb"
+        },
+        {
+          "text": "Origin shields collapse duplicate misses to slash egress bills.",
+          "intent": "reveal",
+          "target": "st_egress"
+        },
+        {
+          "text": "Stale-while-error keeps pages online during upstream restarts.",
+          "intent": "reveal",
+          "target": "st_uptime"
+        }
+      ]
+    },
+    {
+      "id": "s06",
+      "chapter": "CH5: SUMMARY",
+      "chapter_num": "05",
+      "template": "recap_grid",
+      "title": "Four Pillars of Fast CDN Caching",
+      "subtitle": "Repeatable defaults for production static and API workloads",
+      "cards": [
+        {"id": "rec_1", "icon": "globe", "label": "Anycast Edge", "sub": "route users to closest POP"},
+        {"id": "rec_2", "icon": "key", "label": "Immutable Hashes", "sub": "long max-age on bundles"},
+        {"id": "rec_3", "icon": "shield", "label": "Origin Shielding", "sub": "collapse thundering misses"},
+        {"id": "rec_4", "icon": "check", "label": "Cache Verified", "sub": "inspect cf-cache-status"}
+      ],
+      "beats": [
+        {
+          "text": "Anycast keeps compute physically close to users.",
+          "intent": "highlight",
+          "target": "rec_1",
+          "emphasis": "tint"
+        },
+        {
+          "text": "Hashed filenames safely allow year-long cache headers.",
+          "intent": "reveal",
+          "target": "rec_2"
+        },
+        {
+          "text": "Origin shields coalesce misses into single pulls.",
+          "intent": "reveal",
+          "target": "rec_3"
+        },
+        {
+          "text": "Always verify live cache hits in response headers.",
+          "intent": "reveal",
+          "target": "rec_4",
+          "sub_beats": [
+            {"text": "Confirm X-Cache hits.", "intent": "highlight", "target": "rec_4", "emphasis": "bracket"}
+          ]
+        }
+      ]
+    }
+  ]
+}

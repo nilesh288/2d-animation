@@ -1,9 +1,37 @@
 """Validation: checks scenes.json without needing audio. Fast; run it after every edit."""
 import json, os, re
 from .theme import load_theme
-from .templates import build_scene, TEMPLATES
+from .templates import build_scene, TEMPLATES, LAYOUT_BUILDERS, infer_scene_layout
 from .beats import apply_beats, INTENTS
 from .timeline import build_timeline, timed_beats, tokenize
+from .assets_plan import check_asset_reuse
+
+BLOCKING_WARNING_CODES = frozenset({
+    "W-OVERLAP", "W-CLIP", "W-TITLE-BAR", "W-BARE-CARD", "W-PROP-REQ",
+    "W-LABEL-LEN", "W-PILL-LEN", "W-FREEZE-5S", "W-FREEZE-8S",
+    "W-HOOK-PACING", "W-HYBRID-DIAG", "W-EMPTY-OPEN", "W-EMPTY-BEAT",
+    "W-HEADER-BADGE", "W-OUTRO-CTA", "W-TERM-LOCK", "W-TERM-COMMENT",
+    "W-CONN-OVERLAP",
+})
+
+_WARN_CODE_RE = re.compile(r"^\[([A-Z0-9-]+)\]\s*")
+
+
+def extract_warning_code(msg: str) -> str:
+    """Return structured warning code like 'W-OVERLAP', or '' if untagged."""
+    m = _WARN_CODE_RE.match(str(msg).strip())
+    return m.group(1) if m else ""
+
+
+def split_warnings(warnings):
+    """Split warnings into (blocking_warnings, advisory_warnings) using canonical codes."""
+    blocking, advisory = [], []
+    for w in warnings:
+        if extract_warning_code(w) in BLOCKING_WARNING_CODES:
+            blocking.append(w)
+        else:
+            advisory.append(w)
+    return blocking, advisory
 
 
 def load_spec(path):
@@ -56,9 +84,13 @@ def validate_spec(spec, tl=None):
             errors.append(f"scene {sid}: template must be one of {', '.join(TEMPLATES)}")
         if re.match(r"^Section\s+\d+$", str(sc.get("title", "")).strip(), re.I):
             errors.append(f"scene {sid}: placeholder title '{sc.get('title')}' - replace with a real chapter/scene title")
+        if len(spec["scenes"]) > 1 and not (sc.get("chapter") or sc.get("chapter_num")):
+            warnings.append(f"[W-MISSING-CHAPTER] scene {sid}: missing 'chapter' or 'chapter_num' - group scenes into chapters cleanly")
         n_connectors += len(sc.get("connectors", []) or [])
-        if sc.get("template") == "pipeline":
+        if sc.get("template") in ("pipeline", "flow_ltr", "before_after", "big_stat", "full_diagram", "annotated_hero"):
             n_connectors += 1
+        if sc.get("template") in LAYOUT_BUILDERS:
+            n_rich_prims += 1
         if sc.get("template") == "scene":
             scene_tpl_count += 1
             if sc.get("bg_image") or sc.get("bg_asset"):
@@ -93,10 +125,12 @@ def validate_spec(spec, tl=None):
                 errors.append(f"scene {sid} beat {bi}: intent must be one of {', '.join(INTENTS)}")
             if b.get("intent") in dyn_intents:
                 n_dynamic_beats += 1
+            if b.get("intent") == "stream":
+                warnings.append(f"[W-DEPRECATED-STREAM] scene {sid} beat {bi}: intent 'stream' is deprecated - use 'flow' instead")
             if b.get("intent") == "connect":
                 n_connectors += 1
             if len(tokenize(b.get("text", ""))) > 42:
-                warnings.append(f"scene {sid} beat {bi}: narration is {len(tokenize(b.get('text','')))} words - split it (aim for 8-25 words per beat)")
+                warnings.append(f"[W-WORDY-BEAT] scene {sid} beat {bi}: narration is {len(tokenize(b.get('text','')))} words - split it (aim for 8-25 words per beat)")
     # Structural Richness Gate for multi-scene explainers (>= 4 scene templates)
     if scene_tpl_count >= 4:
         if n_connectors == 0:
@@ -114,19 +148,19 @@ def validate_spec(spec, tl=None):
         sc.finalize_start()
         apply_beats(sc, timed_beats(sc_spec, ts))
         errors += sc.errors
-        warnings += sc.warnings
+        warnings += [w if extract_warning_code(w) else f"[W-ENGINE-WARN] {w}" for w in sc.warnings]
         if dur > 38:
-            warnings.append(f"scene {sc_spec['id']}: lasts {dur:.0f}s - consider splitting into two scenes")
+            warnings.append(f"[W-SCENE-LONG] scene {sc_spec['id']}: lasts {dur:.0f}s - consider splitting into two scenes")
         if dur < 3.0:
-            warnings.append(f"scene {sc_spec['id']}: only {dur:.1f}s long - merge with a neighbour")
+            warnings.append(f"[W-SCENE-SHORT] scene {sc_spec['id']}: only {dur:.1f}s long - merge with a neighbour")
         if sc_spec.get("template") == "title" and dur < 3.8:
-            warnings.append(f"scene {sc_spec['id']}: title card is only {dur:.1f}s - hold title cards at least 4s so viewers can read them")
+            warnings.append(f"[W-TITLE-SHORT] scene {sc_spec['id']}: title card is only {dur:.1f}s - hold title cards at least 4s so viewers can read them")
         for bi, bt in enumerate(timed_beats(sc_spec, ts)):
             if bt.get("intent") == "summarize" and bt.get("takeaway"):
                 need = len(str(bt["takeaway"])) / 15.0 + 1.2
                 avail = max(0.0, dur - bt["anchor"])
                 if avail < need:
-                    warnings.append(f"scene {sc_spec['id']} beat {bi}: takeaway banner only stays {avail:.1f}s (needs ~{need:.1f}s to read)")
+                    warnings.append(f"[W-READ-TIME] scene {sc_spec['id']} beat {bi}: takeaway banner only stays {avail:.1f}s (needs ~{need:.1f}s to read)")
         # dead-air check: longest stretch with no animation trigger + strict real-change anti-freeze check
         tbeats = timed_beats(sc_spec, ts)
         all_events = []
@@ -137,7 +171,7 @@ def validate_spec(spec, tl=None):
         trig = sorted([0.0] + [ta for ta, _ in all_events] + [dur])
         gap = max(b - a for a, b in zip(trig, trig[1:]))
         if gap > 5.0:
-            warnings.append(f"scene {sc_spec['id']}: {gap:.1f}s without any visual change (>5s freeze) - add a reveal/connect/step/highlight beat or sub_beats")
+            warnings.append(f"[W-FREEZE-5S] scene {sc_spec['id']}: {gap:.1f}s without any visual change (>5s freeze) - add a reveal/connect/step/highlight beat or sub_beats")
 
         # Close Stage 2 loophole: passive pulse/highlight/focus alone must NOT satisfy anti-freeze
         passive_intents = {"pulse", "highlight", "focus"}
@@ -145,7 +179,7 @@ def validate_spec(spec, tl=None):
         real_gap = max(b - a for a, b in zip(real_trig, real_trig[1:]))
         if real_gap > 8.0:
             warnings.append(
-                f"scene {sc_spec['id']}: {real_gap:.1f}s without a real visual change (>8s limit) - "
+                f"[W-FREEZE-8S] scene {sc_spec['id']}: {real_gap:.1f}s without a real visual change (>8s limit) - "
                 f"add reveal/hide/swap/move/connect/step/camera (or sub_beats) or split into shorter sub-scenes"
             )
 
@@ -155,12 +189,13 @@ def validate_spec(spec, tl=None):
             n_comp = sum(1 for _, it in all_events if it in comp_intents)
             if real_gap > 8.0 or n_comp < 2:
                 warnings.append(
-                    f"Hook Pacing Gate: scene {sc_spec['id']} lasts {dur:.1f}s (>18s) on a single static composition - "
+                    f"[W-HOOK-PACING] Hook Pacing Gate: scene {sc_spec['id']} lasts {dur:.1f}s (>18s) on a single static composition - "
                     f"split into 6-8s sub-scenes or add progressive reveal/hide/swap/move/connect/step/camera transitions"
                 )
 
+        scene_like = (sc_spec.get("template") == "scene" or sc_spec.get("template") in LAYOUT_BUILDERS)
         # Hybrid Diagram Gate: never image/prop-only slides in scene template
-        if sc_spec.get("template") == "scene":
+        if scene_like and not sc_spec.get("template") in LAYOUT_BUILDERS:
             diag_types = {"stack", "card", "pill", "connector", "beam", "code", "plot", "gauge", "callout", "grid", "wave"}
             el_types = {el.get("type") for el in sc_spec.get("elements", [])}
             has_diag = bool(el_types & diag_types) or bool(sc_spec.get("connectors")) or any(
@@ -168,10 +203,10 @@ def validate_spec(spec, tl=None):
             )
             if not has_diag:
                 warnings.append(
-                    f"Hybrid Diagram Gate: scene {sc_spec['id']} uses only standalone images/props with zero "
+                    f"[W-HYBRID-DIAG] Hybrid Diagram Gate: scene {sc_spec['id']} uses only standalone images/props with zero "
                     f"diagram/flow/card primitives (add stack, card, pill, connector, beam, code, plot, gauge, or callout)"
                 )
-        if sc_spec.get("template") == "scene":
+        if scene_like:
             container_kinds = {"group", "orbit", "ring", "connector", "camera"}
             non_hero_kinds = container_kinds | {"pill", "dot"}
             hero_times = [
@@ -182,7 +217,7 @@ def validate_spec(spec, tl=None):
             first_hero = min(hero_times) if hero_times else dur
             if first_hero > 2.5:
                 warnings.append(
-                    f"scene {sc_spec['id']}: opens with no foreground visual object for {first_hero:.1f}s "
+                    f"[W-EMPTY-OPEN] scene {sc_spec['id']}: opens with no foreground visual object for {first_hero:.1f}s "
                     f"(>2.5s empty/box-only opening) - set 'show': 'start' on a hero object or reveal one in beat 0"
                 )
             for bi, bt in enumerate(timed_beats(sc_spec, ts)):
@@ -192,7 +227,7 @@ def validate_spec(spec, tl=None):
                     resolved = [o for n in tnames for o in (sc.resolve(n) or [])]
                     if resolved and all(o.kind in container_kinds for o in resolved):
                         warnings.append(
-                            f"scene {sc_spec['id']} beat {bi}: animates an empty container before any foreground "
+                            f"[W-EMPTY-BEAT] scene {sc_spec['id']} beat {bi}: animates an empty container before any foreground "
                             f"object appears - reveal a hero object first"
                         )
         # Antigravity strict guardrails (physical objects must use props, no bare text-only cards, punchy labels)
@@ -207,39 +242,44 @@ def validate_spec(spec, tl=None):
                 ptxt = str(el.get("text", lbl)).strip()
                 lbl_words = lbl.split()
                 if et == "pill" and re.match(r"^(STEP|EXTRA)\s+\d+\s*/\s*\d+$", ptxt, re.I):
-                    warnings.append(f"scene {sc_spec['id']}: remove top-right header badge '{ptxt}' - keep top-right headers completely clean")
+                    warnings.append(f"[W-HEADER-BADGE] scene {sc_spec['id']}: remove top-right header badge '{ptxt}' - keep top-right headers completely clean")
                 if et in ("card", "pill", "box") and ("pulse2pixel studio" in lbl.lower() or "subscribe for more" in sub_txt.lower() or "subscribe for more" in ptxt.lower()):
-                    warnings.append(f"scene {sc_spec['id']}: remove baked-in branding/subscribe card ('{lbl or ptxt}') - dedicated Pulse2Pixel outro handles Subscribe")
+                    warnings.append(f"[W-OUTRO-CTA] scene {sc_spec['id']}: remove baked-in branding/subscribe card ('{lbl or ptxt}') - dedicated Pulse2Pixel outro handles Subscribe")
                 if et == "code":
                     if el.get("float"):
-                        warnings.append(f"scene {sc_spec['id']}: terminal '{el.get('id')}' has float=true - lock terminals strictly at 1.0x scale")
+                        warnings.append(f"[W-TERM-LOCK] scene {sc_spec['id']}: terminal '{el.get('id')}' has float=true - lock terminals strictly at 1.0x scale")
                     clines = el.get("lines") or []
                     for hidx in (el.get("highlight_lines") or []):
                         if isinstance(hidx, int) and 0 <= hidx < len(clines) and str(clines[hidx]).strip().startswith("#"):
-                            warnings.append(f"scene {sc_spec['id']}: terminal '{el.get('id')}' highlights comment line {hidx} - highlight active command only")
+                            warnings.append(f"[W-TERM-COMMENT] scene {sc_spec['id']}: terminal '{el.get('id')}' highlights comment line {hidx} - highlight active command only")
+                    from .draw_v2 import compute_code_layout
+                    sz_c = el.get("size", [5.6, 3.2])
+                    _, cfs = compute_code_layout(clines, float(sz_c[0]) * 120.0, float(sz_c[1]) * 120.0, theme.mono, el.get("highlight_lines") or ())
+                    if cfs < 16:
+                        warnings.append(f"[W-LEGIBILITY] scene {sc_spec['id']}: terminal '{el.get('id')}' font shrinks to {cfs}px - split long lines or widen box")
                 if et == "pill" and len(str(el.get("text", lbl))) > 58:
-                    warnings.append(f"scene {sc_spec['id']}: pill '{el.get('id')}' text is {len(str(el.get('text', lbl)))} chars - keep pills under 55 chars")
+                    warnings.append(f"[W-PILL-LEN] scene {sc_spec['id']}: pill '{el.get('id')}' text is {len(str(el.get('text', lbl)))} chars - keep pills under 55 chars")
                 if et in ("box", "card") and len(lbl_words) > 6:
-                    warnings.append(f"scene {sc_spec['id']}: {et} '{el.get('id')}' label has {len(lbl_words)} words - keep labels punchy (1-4 words)")
+                    warnings.append(f"[W-LABEL-LEN] scene {sc_spec['id']}: {et} '{el.get('id')}' label has {len(lbl_words)} words - keep labels punchy (1-4 words)")
                 if et == "card" and not el.get("prop") and not el.get("icon"):
-                    warnings.append(f"scene {sc_spec['id']}: card '{el.get('id')}' has no 'prop' or 'icon' - attach a visual prop or icon (never a bare text card)")
+                    warnings.append(f"[W-BARE-CARD] scene {sc_spec['id']}: card '{el.get('id')}' has no 'prop' or 'icon' - attach a visual prop or icon (never a bare text card)")
                 if et == "box" or (et == "card" and not el.get("prop")):
                     hit = {w.strip(".,:;()!?").lower() for w in lbl_words} & phys_words
                     if hit:
-                        warnings.append(f"scene {sc_spec['id']}: {et} '{el.get('id')}' is labeled '{lbl}' without a prop - use 'type': 'prop' or attach 'prop' to the card")
+                        warnings.append(f"[W-PROP-REQ] scene {sc_spec['id']}: {et} '{el.get('id')}' is labeled '{lbl}' without a prop - use 'type': 'prop' or attach 'prop' to the card")
             code_ids = {el.get("id") for el in sc_spec.get("elements", []) if el.get("type") == "code"}
             for bi, bt in enumerate(sc_spec.get("beats", [])):
                 if "subscribe for more" in str(bt.get("to_sub", "")).lower():
-                    warnings.append(f"scene {sc_spec['id']} beat {bi}: remove 'Subscribe for more' from final technical diagram")
+                    warnings.append(f"[W-OUTRO-CTA] scene {sc_spec['id']} beat {bi}: remove 'Subscribe for more' from final technical diagram")
                 if code_ids:
                     if bt.get("intent") == "camera":
-                        warnings.append(f"scene {sc_spec['id']} beat {bi}: camera zoom is forbidden on terminal scenes - keep terminals locked at 1.0x scale")
+                        warnings.append(f"[W-TERM-LOCK] scene {sc_spec['id']} beat {bi}: camera zoom is forbidden on terminal scenes - keep terminals locked at 1.0x scale")
                     bt_tgts = bt.get("targets") or ([bt["target"]] if bt.get("target") else [])
                     for tid in bt_tgts:
                         if tid in code_ids and bt.get("intent") in ("pulse", "highlight", "focus"):
-                            warnings.append(f"scene {sc_spec['id']} beat {bi}: '{bt.get('intent')}' on terminal '{tid}' is forbidden - lock terminals at 1.0x scale and slide highlight_lines instead")
-        # top title/chapter safe-zone & foreground overlap checks
-        if sc_spec.get("template") == "scene":
+                            warnings.append(f"[W-TERM-LOCK] scene {sc_spec['id']} beat {bi}: '{bt.get('intent')}' on terminal '{tid}' is forbidden - lock terminals at 1.0x scale and slide highlight_lines instead")
+        # top title/chapter safe-zone & foreground overlap / clipping checks
+        if scene_like:
             fg_objs = []
             for o in sc.objs:
                 if o.id.startswith("_") or o.screen or o.show == "hidden":
@@ -248,7 +288,9 @@ def validate_spec(spec, tl=None):
                     continue
                 bx, by, bw, bh = o.bbox()
                 if sc_spec.get("title") and by < 190.0:
-                    warnings.append(f"scene {sc_spec['id']}: '{o.id}' overlaps the slide title bar (y<1.6) - move y >= 2.0")
+                    warnings.append(f"[W-TITLE-BAR] scene {sc_spec['id']}: '{o.id}' overlaps the slide title bar (y<1.6) - move y >= 2.0")
+                if not o.data.get("allow_clip") and (bx < 12.0 or by < 12.0 or bx + bw > 1908.0 or by + bh > 1068.0):
+                    warnings.append(f"[W-CLIP] scene {sc_spec['id']}: '{o.id}' extends outside safe 16:9 canvas ({bx:.0f},{by:.0f}..{bx+bw:.0f},{by+bh:.0f})")
                 # track active window [shown_at, hidden_at] for overlap check
                 t_on = 0.0 if o.shown_at is None else o.shown_at
                 t_off = dur
@@ -274,7 +316,7 @@ def validate_spec(spec, tl=None):
                         small = max(1.0, min(ra[2] * ra[3], rb[2] * rb[3]))
                         thresh = 0.04 if ({"image", "pill"} & {oa.kind, ob.kind}) else 0.22
                         if inter / small > thresh:
-                            warnings.append(f"scene {sc_spec['id']}: '{oa.id}' and '{ob.id}' overlap significantly on screen - adjust 'at'/'size', hide one first, or set 'allow_overlap': true if intentional")
+                            warnings.append(f"[W-OVERLAP] scene {sc_spec['id']}: '{oa.id}' and '{ob.id}' overlap significantly on screen - adjust 'at'/'size', hide one first, or set 'allow_overlap': true if intentional")
             # v7.2: warn when a labeled connector has a tight gap or passes through another element
             from .draw import poly_len, poly_at, fit as _fit, text_width as _tw
             import math as _math
@@ -290,7 +332,7 @@ def validate_spec(spec, tl=None):
                 l1, s1, lh1, _ = _fit(theme.font, o.data["label"], max(110.0, min(360.0, tot * 0.92)) if (is_h and tot > 40.0) else 360.0, 64, 24, 13, True)
                 wtxt = max(_tw(theme.font, s1, True, ln) for ln in l1) + 24
                 if is_h and tot < wtxt * 0.85:
-                    warnings.append(f"scene {sc_spec['id']}: connector '{o.id}' label '{o.data['label']}' is tight for its {tot:.0f}px gap - widen spacing or shorten label")
+                    warnings.append(f"[W-CONN-GAP] scene {sc_spec['id']}: connector '{o.id}' label '{o.data['label']}' is tight for its {tot:.0f}px gap - widen spacing or shorten label")
                 off_y = -(len(l1) * lh1 + 12) / 2.0 - 16.0 if is_h else 0.0
                 off_x = 0.0 if is_h else (wtxt / 2.0 + 14.0)
                 lx, ly = mx + off_x, my + off_y
@@ -299,7 +341,7 @@ def validate_spec(spec, tl=None):
                     if ob.id in ends:
                         continue
                     if rb[0] <= lx <= rb[0] + rb[2] and rb[1] <= ly <= rb[1] + rb[3]:
-                        warnings.append(f"scene {sc_spec['id']}: connector '{o.id}' label '{o.data['label']}' overlaps element '{ob.id}' - reroute or shorten label")
+                        warnings.append(f"[W-CONN-OVERLAP] scene {sc_spec['id']}: connector '{o.id}' label '{o.data['label']}' overlaps element '{ob.id}' - reroute or shorten label")
                         break
     # Hook Pacing Gate: first 45s must have >= 5 distinct sub-scenes (or 5 distinct visual stage changes)
     total_dur = max([ts["end"] for ts in tl.get("scenes", [])] or [0.0])
@@ -317,9 +359,35 @@ def validate_spec(spec, tl=None):
                     n_stage_changes += 1
         if n_hook_scenes < 5 and n_stage_changes < 5:
             warnings.append(
-                f"Hook Pacing Gate: first 45s has only {n_hook_scenes} sub-scene(s) and {n_stage_changes} visual stage change(s) "
+                f"[W-HOOK-PACING] Hook Pacing Gate: first 45s has only {n_hook_scenes} sub-scene(s) and {n_stage_changes} visual stage change(s) "
                 f"- split Scene 1-2 into 5-6 short 6-8s sub-scenes (s01a..s01e)"
             )
+    # Layout Diversity check for multi-scene explainers (>= 6 scenes)
+    if len(spec["scenes"]) >= 6 and not meta.get("allow_monotony"):
+        lay_dur = {}
+        tot_lay_dur = 0.0
+        for sc_s, ts in zip(spec["scenes"], tl["scenes"]):
+            if sc_s.get("template") == "title":
+                continue
+            d_s = max(0.1, ts["end"] - ts["start"])
+            ln = infer_scene_layout(sc_s)
+            lay_dur[ln] = lay_dur.get(ln, 0.0) + d_s
+            tot_lay_dur += d_s
+        if tot_lay_dur > 0 and lay_dur:
+            top_lay, top_sec = max(lay_dur.items(), key=lambda kv: kv[1])
+            share = top_sec / tot_lay_dur
+            if share > 0.45:
+                warnings.append(
+                    f"[W-LAYOUT-MONOTONY] layout '{top_lay}' occupies {share*100:.0f}% of non-title runtime "
+                    f"(use 5+ varied layouts from templates.py so no single layout exceeds 30-45%)"
+                )
+    for aid, chaps, sids in check_asset_reuse(spec):
+        warnings.append(f"[W-ASSET-REUSE] asset '{aid}' reused across {len(chaps)} chapters ({', '.join(sids)}) - keep 1 unique asset per concept")
+    t_range = meta.get("target_minutes")
+    if isinstance(t_range, (list, tuple)) and len(t_range) == 2 and total_dur > 0:
+        mins = total_dur / 60.0
+        if mins < float(t_range[0]) or mins > float(t_range[1]):
+            warnings.append(f"[W-LENGTH-TARGET] runtime is {mins:.1f} min (outside target {t_range[0]}-{t_range[1]} min)")
     errors = list(dict.fromkeys(errors))
     warnings = list(dict.fromkeys(warnings))
     return errors, warnings, tl

@@ -6,7 +6,13 @@ Supports:
 - 6 distinct emphasis modes: underline, bracket, tint, lift, dim_others, ripple
 - Rock-steady 1.0x lock for terminal/code elements
 """
+import zlib
 from .anim import clamp, expo_out
+
+
+def stable_hash(s: str) -> int:
+    """Deterministic unsigned 32-bit hash independent of PYTHONHASHSEED."""
+    return zlib.crc32(str(s).encode("utf-8"))
 
 ROLES = ("hero", "support", "data", "label", "connector", "background")
 
@@ -85,7 +91,7 @@ def pick_entrance(sc, o, explicit_style=None):
         return pool[0]
     seq = getattr(sc, "_ent_seq", 0)
     sc._ent_seq = seq + 1
-    idx = (abs(hash(o.id)) + seq) % len(pool)
+    idx = (stable_hash(o.id) + seq) % len(pool)
     choice = pool[idx]
     if choice == getattr(sc, "_last_entrance", None):
         choice = pool[(idx + 1) % len(pool)]
@@ -183,32 +189,32 @@ def resolve_emphasis_mode(intent, beat):
 
 
 def resolve_scene_transitions(scenes):
-    """Return list of (in_trans, out_trans) per scene; defaults to 'cut' inside the same chapter."""
+    """Return list of (in_trans, out_trans) per scene; clean 'cut' in-chapter, 'push'/'iris' at chapter cuts."""
     n = len(scenes)
-    chaps = [s.get("chapter_num") or s.get("chapter") or s.get("id") for s in scenes]
+    chaps = [s.get("chapter_num") or s.get("chapter") or "_default_chapter" for s in scenes]
     res = []
+    chap_switch_idx = 0
     for i, sc in enumerate(scenes):
         exp = sc.get("transition")
         has_now = any(el.get("show") == "now" for el in (sc.get("elements") or []))
-        if exp in ("cut", "push", "wipe", "dip"):
-            in_tr = "cut" if has_now and exp == "dip" else exp
+        if exp in ("cut", "push", "iris", "wipe", "dip"):
+            in_tr = "cut" if has_now and exp in ("dip", "push", "iris") else exp
         elif i == 0:
-            in_tr = "dip" if not has_now else "cut"
+            in_tr = "cut"
         elif chaps[i] != chaps[i - 1] and not has_now:
-            in_tr = "dip"
+            chap_switch_idx += 1
+            in_tr = "push" if (chap_switch_idx % 2 == 1) else "iris"
         else:
             in_tr = "cut"
 
         if i == n - 1:
-            out_tr = "dip"
+            out_tr = "cut"
         else:
             nxt = scenes[i + 1]
             nxt_exp = nxt.get("transition")
             nxt_now = any(el.get("show") == "now" for el in (nxt.get("elements") or []))
-            if nxt_exp in ("push", "wipe", "cut"):
+            if nxt_exp in ("push", "iris", "wipe", "cut"):
                 out_tr = "cut"
-            elif chaps[i + 1] != chaps[i] and not nxt_now:
-                out_tr = "dip"
             else:
                 out_tr = "cut"
         res.append((in_tr, out_tr))

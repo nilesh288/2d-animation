@@ -3,6 +3,7 @@ import math
 from collections import namedtuple
 from .anim import ease, ss, clamp
 from .geom import P, route
+from .motion import stable_hash
 
 Frame = namedtuple("Frame", "vis flows emit streams cap fade cam sig")
 
@@ -156,11 +157,28 @@ class Scene:
         p1, p0 = self.orbit_point(orb, th), self.orbit_point(orb, o.phase)
         return p1[0] - p0[0], p1[1] - p0[1]
 
+    def _ambient_offset(self, o, t):
+        """Multi-frequency per-object sway for living hero/icon/vector elements (strictly 0 on terminals/cards)."""
+        ambient_kinds = ("image", "prop", "icon", "body", "earth", "rotor")
+        explicit_float = o.data.get("float")
+        if explicit_float is False:
+            return 0.0, 0.0
+        if not explicit_float and o.kind not in ("image", "prop", "body"):
+            return 0.0, 0.0
+        if o.kind not in ambient_kinds:
+            return 0.0, 0.0
+        sh = stable_hash(o.id)
+        fy = 1.05 + (sh % 5) * 0.24
+        fx = 0.72 + ((sh // 5) % 4) * 0.19
+        ph = (sh % 23) * 0.29
+        dy = math.sin(t * fy + ph) * 3.0 + math.sin(t * fy * 0.43 + ph * 0.7) * 1.1
+        dx = math.cos(t * fx + ph * 1.3) * 1.2
+        return dx, dy
+
     def pos(self, o, t):
         ox, oy = self.orbit_disp(o, t)
-        can_float = o.data.get("float") and o.kind in ("image", "prop", "icon", "body")
-        fl = math.sin(t * 2.0 + hash(o.id) % 10) * 2.6 if can_float else 0.0
-        return o.x + o.val("dx", t) + ox, o.y + o.val("dy", t) + oy + fl
+        ax, ay = self._ambient_offset(o, t)
+        return o.x + o.val("dx", t) + ox + ax, o.y + o.val("dy", t) + oy + ay
 
     def conn_pts(self, c, t):
         a, b = self.by_id.get(c.data.get("from")), self.by_id.get(c.data.get("to"))
@@ -198,16 +216,20 @@ class Scene:
                         emph_mode = sp.get("mode", emph_mode or "tint")
                         emph_prog = max(emph_prog, clamp((t - sp["t0"]) / max(0.18, min(0.42, sp["t1"] - sp["t0"]))))
                         if sp.get("mode") == "lift":
-                            zb = 1.0 + 0.03 * w
+                            zb = 1.0 + 0.038 * w
                             if zb > zoom_boost:
                                 zoom_boost = zb
+                        elif sp.get("mode") == "ripple":
+                            cont = True
                     elif o.kind == "connector" and (o.data.get("from") in ids or o.data.get("to") in ids):
                         pass
                     elif sp.get("dim_others", False):
                         dim = max(dim, w)
             dxo, dyo = self.orbit_disp(o, t) if o.motions else (0.0, 0.0)
-            if o.data.get("float") and o.kind in ("image", "prop", "icon", "body"):
-                dyo += math.sin(t * 2.0 + (hash(o.id) % 10)) * 2.6
+            ax, ay = self._ambient_offset(o, t)
+            if abs(ax) > 1e-6 or abs(ay) > 1e-6 or o.data.get("float"):
+                dxo += ax
+                dyo += ay
                 cont = True
             if ((o.kind == "earth" and o.data.get("spin"))
                     or (o.kind == "wave" and o.data.get("speed"))
@@ -225,6 +247,8 @@ class Scene:
             vals = (op, o.val("dx", t) + dxo, o.val("dy", t) + dyo, sc_val, o.val("progress", t), dim, foc, glow, o.val("scan", t), emph_mode, emph_prog)
             vis.append((o, vals))
             extra_sig = (emph_mode, round(emph_prog, 3)) if emph_mode else ()
+            if emph_mode == "ripple":
+                extra_sig += ("rip", round((t * 1.15) % 1.0, 2))
             if o.kind == "code" and (o.data.get("_hl_windows") or o.data.get("_line_windows")):
                 from .draw_v2 import _code_state
                 vn, _, hlt, hls, lf = _code_state(o.data, t, len(o.data.get("lines") or []))
@@ -254,7 +278,20 @@ class Scene:
             cont = True
         cam = None
         if self.cam is not None:
-            cam = (self.cam.val("scale", t), self.cam.val("dx", t), self.cam.val("dy", t))
+            has_code = any(x.kind == "code" for x in self.objs)
+            cam_z = self.cam.val("scale", t)
+            cam_x = self.cam.val("dx", t)
+            cam_y = self.cam.val("dy", t)
+            # Subtle continuous Ken-Burns drift on non-terminal scenes so frames stay alive
+            if not has_code and not self.spec.get("static_camera") and self.dur >= 1.5:
+                u_cam = clamp(t / max(1.0, self.dur))
+                sh_sc = stable_hash(self.id)
+                ddir = 1.0 if (sh_sc % 2 == 0) else -1.0
+                cam_z = min(1.05, cam_z * (1.0 + 0.024 * ss(u_cam)))
+                cam_x += ddir * 12.0 * (u_cam - 0.5)
+                cam_y += 5.0 * math.sin(u_cam * math.pi)
+                cont = True
+            cam = (cam_z, cam_x, cam_y)
             sig.append(("cam",) + tuple(round(x, 3) for x in cam))
             if abs(cam[0] - 1.0) < 1e-4 and abs(cam[1] - 960) < 0.01 and abs(cam[2] - 540) < 0.01:
                 cam = None

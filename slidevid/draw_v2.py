@@ -663,12 +663,13 @@ def draw_code(ctx, th, o, v):
     prog = clamp(v.progress)
     vis_n, hl, hl_top, hl_span, line_fade = _code_state(d, v.t, len(lines))
     lh, fsize = compute_code_layout(lines, w, h, th.mono, hl)
+    y_top = y + hdr + max(16.0, (h - hdr - n * lh) * 0.36)
     ctx.save()
     ctx.rectangle(x + 8, y + hdr, w - 16, h - hdr - 4)
     ctx.clip()
     # Smoothly sliding active-line highlight bar + glowing left accent indicator
     if hl_top is not None and hl_span > 0.1:
-        hy = y + hdr + 16 + hl_top * lh
+        hy = y_top + hl_top * lh
         hh = hl_span * lh
         rrect(ctx, x + 12, hy, w - 24, hh, 7)
         setc(ctx, col, 0.20 * a); ctx.fill()
@@ -681,7 +682,7 @@ def draw_code(ctx, th, o, v):
         if t_ln <= 0.01:
             continue
         fa = line_fade.get(i, 1.0)
-        ly = y + hdr + 16 + i * lh + lh / 2
+        ly = y_top + i * lh + lh / 2
         shown = raw_ln if fa >= 0.99 and t_ln >= 0.99 else raw_ln[:max(1, int(len(raw_ln) * clamp(min(t_ln, fa) * 1.35)))]
         set_font(ctx, th.mono, fsize, i in hl)
         c_txt = (0.38, 0.92, 0.98) if raw_ln.strip().startswith(("$", ">", "#")) else (0.92, 0.96, 1.0)

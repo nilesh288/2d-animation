@@ -47,6 +47,21 @@ TTS_PRONUNCIATION_MAP: list[tuple[re.Pattern[str], str]] = [
         (r"\bACPI\b", "A-C-P-I", 0),
         (r"\bjournald\b", "journal D", re.IGNORECASE),
         (r"\blaunchd\b", "launch D", re.IGNORECASE),
+        (r"\bsysret\b", "siss ret", re.IGNORECASE),
+        (r"\bRAX\b", "R-A-X", 0),
+        (r"\bRDI\b", "R-D-I", 0),
+        (r"\bRSI\b", "R-S-I", 0),
+        (r"\bRDX\b", "R-D-X", 0),
+        (r"\bRCX\b", "R-C-X", 0),
+        (r"\bglibc\b", "G-lib-C", re.IGNORECASE),
+        (r"\berrno\b", "err-no", re.IGNORECASE),
+        (r"\bexecve\b", "ex-ec V-E", re.IGNORECASE),
+        (r"\bsendto\b", "send-to", re.IGNORECASE),
+        (r"\bKPTI\b", "K-P-T-I", 0),
+        (r"\bio uring\b", "I-O you-ring", re.IGNORECASE),
+        (r"\bstrace\b", "S-trace", re.IGNORECASE),
+        (r"\bENOENT\b", "E-no-ent", 0),
+        (r"\bSIGSEGV\b", "sig-seg-V", 0),
     )
 ]
 
@@ -98,10 +113,25 @@ def _split_long_sentence(sentence: str, max_chars: int) -> list[str]:
     return chunks
 
 
-def split_into_chunks_with_breaks(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[tuple[str, bool]]:
-    """Split narration strictly one sentence per chunk, tagging paragraph endings for natural pacing."""
+_PAUSE_TAG_RE = re.compile(r"\[pause(?:\s+([0-9]+(?:\.[0-9]+)?)s?)?\]", re.IGNORECASE)
+
+
+def _sentence_pause_seconds(chunk: str, is_para_end: bool, sent_pause: float, para_pause: float) -> float:
+    """Compute natural breathing pause: ~0.35-0.45s between sentences, ~0.85-1.1s at chapter/paragraph breaks."""
+    if is_para_end:
+        return para_pause
+    stripped = chunk.strip()
+    if stripped.endswith(("?", "!")):
+        return max(sent_pause, 0.42)
+    if stripped.endswith((".", "…")):
+        return sent_pause
+    return min(sent_pause, 0.25)
+
+
+def split_into_chunks_with_breaks(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[tuple[str, bool, float]]:
+    """Split narration 1 sentence per chunk, tracking paragraph endings and optional [pause Xs] markers."""
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
-    chunks: list[tuple[str, bool]] = []
+    chunks: list[tuple[str, bool, float]] = []
 
     for paragraph in paragraphs:
         normalized = re.sub(r"\s+", " ", paragraph).strip()
@@ -110,21 +140,29 @@ def split_into_chunks_with_breaks(text: str, max_chars: int = MAX_CHUNK_CHARS) -
             for s in re.split(r"(?:(?<=[.!?])|(?<=[.!?][\"'”’\)]))\s+", normalized)
             if s.strip()
         ]
-        para_parts: list[str] = []
+        para_parts: list[tuple[str, float]] = []
         for sentence in sentences:
-            if len(sentence) > max_chars:
-                para_parts.extend(_split_long_sentence(sentence, max_chars))
-            else:
-                para_parts.append(sentence)
-        for idx, part in enumerate(para_parts):
-            chunks.append((part, idx == len(para_parts) - 1))
+            extra_pause = 0.0
+            for m in _PAUSE_TAG_RE.finditer(sentence):
+                extra_pause += float(m.group(1)) if m.group(1) else 0.90
+            clean_sent = re.sub(r"\s+", " ", _PAUSE_TAG_RE.sub(" ", sentence)).strip()
+            if not clean_sent:
+                if extra_pause > 0.0 and para_parts:
+                    prev_text, prev_pause = para_parts[-1]
+                    para_parts[-1] = (prev_text, prev_pause + extra_pause)
+                continue
+            parts = _split_long_sentence(clean_sent, max_chars) if len(clean_sent) > max_chars else [clean_sent]
+            for j, part in enumerate(parts):
+                para_parts.append((part, extra_pause if j == len(parts) - 1 else 0.0))
+        for idx, (part, extra_pause) in enumerate(para_parts):
+            chunks.append((part, idx == len(para_parts) - 1, extra_pause))
 
     return chunks
 
 
 def split_into_chunks(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
     """Return one sentence per chunk (splitting > max_chars sentences cleanly on clauses)."""
-    return [c for c, _ in split_into_chunks_with_breaks(text, max_chars=max_chars)]
+    return [c for c, _, _ in split_into_chunks_with_breaks(text, max_chars=max_chars)]
 
 
 def load_voice_config(config_path: Path) -> dict:
@@ -184,8 +222,8 @@ def synthesize_to_mp3(
     voices_path = _resolve_repo_path(cfg["voices_path"])
     lang = cfg.get("lang", "en-us")
     speed = float(cfg.get("speed", 0.98))
-    para_pause = float(cfg.get("pause_seconds", 0.25))
-    sent_pause = min(0.14, para_pause * 0.55)
+    sent_pause = float(cfg.get("sentence_pause_seconds", 0.36))
+    para_pause = float(cfg.get("chapter_pause_seconds", max(0.85, float(cfg.get("pause_seconds", 0.25)) * 3.5)))
 
     start_time = time.perf_counter()
     kokoro = Kokoro(str(model_path), str(voices_path))
@@ -200,7 +238,7 @@ def synthesize_to_mp3(
     sample_rate: int | None = None
     cur_sample = 0
 
-    for idx, (chunk, is_para_end) in enumerate(chunk_items):
+    for idx, (chunk, is_para_end, extra_pause) in enumerate(chunk_items):
         spoken_chunk = normalize_tts_pronunciation(chunk)
         samples, sr = kokoro.create(spoken_chunk, voice=blended_voice, speed=speed, lang=lang)
         if sample_rate is None:
@@ -217,7 +255,7 @@ def synthesize_to_mp3(
         cur_sample += len(seg)
 
         if idx < len(chunk_items) - 1:
-            gap = para_pause if is_para_end else sent_pause
+            gap = _sentence_pause_seconds(chunk, is_para_end, sent_pause, para_pause) + extra_pause
             pause_samples = int(round(sample_rate * gap))
             if pause_samples > 0:
                 audio_segments.append(np.zeros(pause_samples, dtype=np.float32))
@@ -258,7 +296,9 @@ def synthesize_to_mp3(
     if words_out is not None:
         words_out.parent.mkdir(parents=True, exist_ok=True)
         payload = {
-            "source": "kokoro-chunks",
+            "source": "kokoro-chunk-estimate",
+            "timing_method": "weighted_estimate_within_synthesized_chunk",
+            "word_timestamps_exact": False,
             "sample_rate": sample_rate,
             "duration": round(audio_duration, 4),
             "chunks": chunk_records,

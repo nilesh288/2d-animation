@@ -44,7 +44,22 @@ SUBJECT_CATALOG = {
     "studio": ("broadcast_studio", "16:9", "object", "clean 2D side cutaway of a radio broadcasting studio desk with mixing console, presenter headphones, and boom microphone"),
     "tower": ("radio_tower", "1:1", "object", "tall steel lattice radio transmission tower with dish relays and red aviation beacon at the apex"),
     "antenna": ("radio_tower", "1:1", "object", "tall steel lattice radio transmission tower with dish relays and red aviation beacon at the apex"),
+    "receiving antenna": ("receiving_antenna", "1:1", "object", "sleek metallic dipole receiving antenna mast with cobalt-blue feed insulator block, telescopic V-elements, and coaxial cable plug"),
+    "yagi": ("yagi_directional_antenna", "16:9", "object", "angled side view of a high-gain directional Yagi-Uda aluminum antenna showing mounting boom, reflector rod, folded dipole, and director elements"),
     "radio": ("radio_receiver", "16:9", "object", "classic modern tabletop radio receiver with telescoping metallic antenna, analog frequency dial window, speaker grille, and tuning knobs"),
+    "pocket radio": ("portable_pocket_radio", "1:1", "object", "compact modern battery-powered handheld pocket transistor radio with teal casing, warm-amber dial strip, speaker grille, and whip antenna"),
+    "transmitter": ("rf_transmitter_unit", "16:9", "object", "clean 2D front-isometric cutaway of a rack-mounted RF radio broadcast transmitter chassis showing teal oscillator PCB, copper modulator coil, heatsink fins, and power amplifier module"),
+    "oscillator": ("crystal_oscillator", "1:1", "object", "close-up cutaway of an electronic quartz crystal oscillator module on a teal PCB showing silver crystal resonator housing, amber quartz wafer, clock IC, and gold pins"),
+    "mixer": ("rf_mixer_module", "1:1", "object", "top-angled illustration of an RF frequency mixer circuit module on a teal PCB featuring two miniature toroidal copper transformers, ring diodes, and coaxial connectors"),
+    "filter": ("bandpass_filter_can", "1:1", "object", "close-up cutaway of shielded metallic intermediate-frequency bandpass filter cans and warm-amber ceramic resonators mounted on a radio circuit board"),
+    "amplifier": ("amplifier_ic_stage", "1:1", "object", "angled illustration of an electronic RF and audio amplifier PCB module with dark-slate power transistor bolted to ribbed aluminum heatsink fins and coupling capacitors"),
+    "diode": ("diode_component", "1:1", "object", "close-up horizontal illustration of a glass axial signal diode component with transparent amber glass body, internal silicon junction, cobalt-blue cathode stripe, and silver leads"),
+    "capacitor": ("capacitor_component", "1:1", "object", "close-up upright illustration of a cobalt-blue cylindrical electrolytic capacitor component with metallic scored top dome, teal negative stripe, and silver wire leads"),
+    "variable capacitor": ("variable_capacitor", "1:1", "object", "angled technical view of a classic rotary air-variable tuning capacitor showing semicircular interleaved aluminum rotor and stator plates and brass tuning shaft"),
+    "resistor": ("resistor_component", "1:1", "object", "close-up horizontal illustration of a classic axial electronic resistor with warm-beige ceramic body, cobalt, amber, and teal color bands, and silver wire leads"),
+    "inductor": ("inductor_coil", "1:1", "object", "close-up technical illustration of an RF inductor coil showing neat helical warm-amber copper wire windings wrapped around a dark-slate cylindrical ferrite rod core"),
+    "lightning": ("lightning_storm", "1:1", "object", "compact stylized slate-blue thundercloud emitting a sharp bright warm-amber jagged lightning bolt downward"),
+    "electric motor": ("electric_motor_spark", "1:1", "object", "side-view cutaway of an industrial cobalt-blue electric motor showing cooling fins, copper stator windings, rotor shaft, and small warm-amber commutator sparks"),
     "speaker": ("loudspeaker_cutaway", "1:1", "object", "side-view cutaway of a dynamic loudspeaker showing magnet assembly, copper voice coil, and conical diaphragm"),
     "motherboard": ("motherboard_top", "1:1", "object", "top-down technical illustration of a modern PC motherboard with CPU socket, RAM slots, M.2 NVMe slot, PCIe lanes, and SPI firmware chip"),
     "cpu": ("cpu_processor", "1:1", "object", "3/4 isometric illustration of a modern silicon CPU processor package with metallic heat spreader and gold contact pads"),
@@ -189,13 +204,47 @@ def build_assets_manifest(project_dir, script_path=None):
                 if sid not in found[aid]["used_in_scenes"]:
                     found[aid]["used_in_scenes"].append(sid)
 
-    manifest = {
-        "project": proj_name,
-        "style_profile": "studio_editorial_2d",
-        "bridge_url": "http://127.0.0.1:8792",
-        "assets_dir": f"projects/{proj_name}/assets",
-        "assets": list(found.values()),
+    # Preserve hand-authored prompts and manual assets across regeneration instead of overwriting.
+    previous = {}
+    previous_path = pdir / "assets_manifest.json"
+    if previous_path.is_file():
+        try:
+            previous = json.loads(previous_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            previous = {}
+    if not isinstance(previous, dict):
+        previous = {}
+    old_asset_list = previous.get("assets", [])
+    if not isinstance(old_asset_list, list):
+        old_asset_list = []
+    previous_assets = {
+        item.get("id"): item
+        for item in old_asset_list
+        if isinstance(item, dict) and item.get("id")
     }
+    merged_assets = []
+    for aid, generated in found.items():
+        prior = previous_assets.pop(aid, {})
+        merged = dict(generated)
+        merged.update(prior)  # explicit user-authored values always win
+        prior_scenes = prior.get("used_in_scenes", [])
+        if not isinstance(prior_scenes, list):
+            prior_scenes = []
+        merged["used_in_scenes"] = list(dict.fromkeys(
+            prior_scenes + list(generated.get("used_in_scenes", []))
+        ))
+        merged_assets.append(merged)
+    # Keep manually added assets even when the keyword scanner cannot discover them.
+    merged_assets.extend(previous_assets.values())
+
+    manifest = dict(previous)
+    manifest.update({
+        "project": proj_name,
+        "style_profile": previous.get("style_profile", "studio_editorial_2d"),
+        "bridge_url": previous.get("bridge_url", "http://127.0.0.1:8792"),
+        "assets_dir": previous.get("assets_dir", f"projects/{proj_name}/assets"),
+        "assets": merged_assets,
+    })
     out_path = pdir / "assets_manifest.json"
     out_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return out_path, manifest

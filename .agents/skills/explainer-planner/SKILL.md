@@ -17,17 +17,22 @@ A beat = one sentence of narration + ONE semantic animation intent. The renderer
   3. Add real dynamic motion beats (`stream`, `flow`, `camera`, `swap`, `move`, `rotate`, `xray`, `count`, `pulse`).
   4. Remove `"_scaffold_unedited"` from `meta` only after every scene is genuinely designed.
 
-### 1. Google Flow PNG Assets (`fetch-assets` + `"asset"` / `"bg_asset"`) & Vector Props
+### 1. Object-Image-First Rule & Google Flow PNG Assets (`fetch-assets` + `"asset"` / `"bg_asset"`)
+- **DO (Object-Image-First Rule — Mandatory):**
+  - Generate an illustrated Google Flow PNG (`"type": "image", "asset": "<id>"`) for **every** physical object, device, hardware module, electronic/mechanical component (e.g., microphone, transmitter, oscillator, mixer, filter, amplifier, diode, capacitor, resistor, inductor, antenna, car, plane, person/analogy), or environment in the narration. There is **no cap on image count** (12–30+ bespoke object PNGs for an 8–14 min explainer makes the video vastly richer than generic icon boxes).
+  - Use `"template": "scene"` with `"layout": "flow_ltr" | "pipeline" | "before_after" | "recap_grid" | "full_diagram"` and real `"type": "image"` elements connected by `"connectors"` and `"flow"` packets instead of icon-card templates (`pipeline`, `flow_ltr`, `recap_grid`, `full_diagram`, `before_after`) whenever the stages/nodes represent physical objects or components.
+  - **Reserve `"type": "card"` ONLY for purely abstract concepts** (or `compare` / `chart` / `takeaway` slides) when a dedicated object illustration or live PyCairo primitive (`wave`, `plot`, `gauge`, `stack`, `grid`, `code`) is not possible.
 - **DO (Hybrid Google Flow Mode — Primary Workflow):**
-  1. Generate `projects/<name>/assets_manifest.json` with `python3 -m slidevid assets projects/<name> --script <script.txt>` and expand it using `prompts/flow_image_master_prompt.md` (typically 6–12 fresh PNGs per 6–10 min video).
+  1. Generate `projects/<name>/assets_manifest.json` with `python3 -m slidevid assets projects/<name> --script <script.txt>` and expand it using `prompts/flow_image_master_prompt.md` so every distinct physical object, module, component, and analogy has its own clean PNG entry.
   2. Fetch all `.png` assets via the unmodified `Deepx_extension` bridge (`http://127.0.0.1:8792`, or `DEEPX_API_URL`):
      `python3 -m slidevid fetch-assets projects/<name> --status`
      `python3 -m slidevid fetch-assets projects/<name> --new-project --batch-size 6 --delay-sec 5.0`
+     *(Note: `fetch-assets` automatically skips existing PNGs, so adding more assets later only generates the missing ones.)*
   3. Reference every PNG in `scenes.json` by its exact manifest ID: `"type": "image", "asset": "<id>"` (auto-reads `remove_bg` from manifest) or scene-level `"bg_asset": "<id>"` with `"bg_alpha": 0.28, "bg_pan": true`.
   4. **NEVER** copy PNGs from `projects/demo_*` folders.
-- **DO (Vector Prop Mode):** For simple vector objects (`cpu`, `ram_stick`, `ssd`, `car`, `speaker`, `satellite_dish`, etc.) or custom `projects/<name>/props/<name>.json`, use `"type": "prop"`. Keep custom prop `lw` in **`0.015–0.05`** (normalized `[-1..1]` space) and verify with `preview-prop` BEFORE editing `scenes.json`.
-- **DO:** When using `"type": "card"`, ALWAYS attach a valid `"prop"` (checked against `slidevid props`) or valid `"icon"` (checked against `slidevid icons`). Invalid prop/icon names hard-fail validation.
-- **DO NOT:** Never show a bare text-only `card` or plain `box` for a physical object.
+- **DO (Vector Prop Fallback):** Only when Google Flow image generation is unavailable or for simple geometric vector props (`cpu`, `ram_stick`, `ssd`, `car`, `speaker`, `satellite_dish`, etc.) or custom `projects/<name>/props/<name>.json`, use `"type": "prop"`. Keep custom prop `lw` in **`0.015–0.05`** (normalized `[-1..1]` space) and verify with `preview-prop` BEFORE editing `scenes.json`.
+- **DO:** Whenever `"type": "card"` is used for an abstract concept, ALWAYS attach a valid `"prop"` (checked against `slidevid props`) or valid `"icon"` (checked against `slidevid icons`). Invalid prop/icon names hard-fail validation.
+- **DO NOT:** Never show a bare text-only `card`, plain `box`, or generic icon `card` for a physical object or hardware component.
 
 ### 2. Labels, Canvas & No Burned-In Subtitles
 - **DO:** Keep element `label`s to **1–4 words** and `sub`titles to **2–5 words**. Let the voiceover carry the full explanation.

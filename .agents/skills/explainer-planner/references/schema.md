@@ -40,9 +40,9 @@ Position any element with `"at": [x, y]` or `"around": {"of": id, "angle": deg, 
 
 | `type` | What it draws | Main fields |
 |---|---|---|
-| `image` | Google Flow PNG cutaway/illustration with auto-cutout & smooth motion | `asset` (manifest ID, preferred) or `src`, `size: [w, h]`, `remove_bg` (bool, inherited from manifest), `cutout` (white die-cut border), `enter` (`pop`, `slide_left`, `slide_right`, `slide_up`, `zoom_in`), `float` (bool), `breathe` (bool), `sway` (bool), `label`, `style` |
-| `prop` | Animated 2D vector physical object (built-in or custom JSON) | `prop` (name), `size` (scalar or `[w, h]`), `label`, `float` |
-| `card` | Top-accent editorial card with embedded `prop` or `icon` | `size: [w, h]`, **`prop` OR `icon`** (must be valid; hard-validated), `label`, `sub`, `style` |
+| `image` | Google Flow PNG cutaway/illustration with auto-cutout & smooth motion (**preferred for all physical objects & components**) | `asset` (manifest ID, preferred) or `src`, `size: [w, h]`, `remove_bg` (bool, inherited from manifest), `cutout` (white die-cut border), `enter` (`pop`, `slide_left`, `slide_right`, `slide_up`, `zoom_in`), `float` (bool), `breathe` (bool), `sway` (bool), `label`, `style` |
+| `prop` | Animated 2D vector physical object (built-in or custom JSON fallback) | `prop` (name), `size` (scalar or `[w, h]`), `label`, `float` |
+| `card` | Top-accent editorial card for **abstract concepts only** (when an `image` or live primitive isn't possible) | `size: [w, h]`, **`prop` OR `icon`** (must be valid; hard-validated), `label`, `sub`, `style` |
 | `pill` | Auto-sizing analogy or monospace value capsule | `text` (under 55 chars), `mono` (bool), `filled` (bool), `font`, `style`, `auto_w` (default `true`) |
 | `beam` | Directional curved signal / radar / airflow arcs | `from` + `to` (element ids) OR `at` + `angle`, `length`, `spread`, `count`, `speed`, `style` |
 | `wave` | Animated scrolling waveform (`at` = **left edge**; keep `x + length <= 15.3`) | `length`, `amp` (units; negative inverts), `cycles`, `kind` (`sine`, `square`, `am`, `fm`), `speed`, `label`, `style` |

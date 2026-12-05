@@ -65,9 +65,10 @@ def validate_spec(spec, tl=None):
     n_dynamic_beats = 0
     rich_types = {
         "wave", "card", "pill", "code", "stack", "grid", "gauge", "plot",
-        "image", "rotor", "vector", "earth", "orbit", "callout", "bar", "stat",
+        "image", "rotor", "vector", "beam", "earth", "orbit", "callout", "bar", "stat",
     }
     dyn_intents = {
+        "reveal", "hide", "flow", "stream", "compare",
         "step", "camera", "swap", "move", "rotate", "xray",
         "count", "orbit", "pulse", "connect", "grow",
     }
@@ -230,11 +231,16 @@ def validate_spec(spec, tl=None):
                             f"[W-EMPTY-BEAT] scene {sc_spec['id']} beat {bi}: animates an empty container before any foreground "
                             f"object appears - reveal a hero object first"
                         )
-        # Antigravity strict guardrails (physical objects must use props, no bare text-only cards, punchy labels)
+        # Antigravity strict guardrails (physical objects must use images/props, no bare text-only cards, punchy labels)
         if sc_spec.get("template") == "scene":
-            phys_words = {"truck", "car", "radio", "microphone", "mic", "antenna", "computer", "cpu", "ram", "ssd",
-                          "motherboard", "battery", "satellite", "speaker", "phone", "smartphone", "airplane", "rocket",
-                          "motor", "engine", "bank", "tower", "studio", "qr", "drone", "server", "router"}
+            phys_words = {
+                "truck", "car", "radio", "microphone", "mic", "antenna", "computer", "cpu", "ram", "ssd",
+                "motherboard", "battery", "satellite", "speaker", "phone", "smartphone", "airplane", "airliner",
+                "rocket", "motor", "engine", "bank", "tower", "studio", "qr", "drone", "server", "router",
+                "transmitter", "receiver", "oscillator", "mixer", "filter", "amplifier", "diode", "capacitor",
+                "resistor", "inductor", "coil", "modulator", "demodulator", "discriminator", "transformer",
+                "transistor", "turbine", "valve", "piston", "sensor", "yagi", "lightning", "globe",
+            }
             for el in sc_spec.get("elements", []):
                 et = el.get("type")
                 lbl = str(el.get("label", "")).strip()
@@ -266,7 +272,10 @@ def validate_spec(spec, tl=None):
                 if et == "box" or (et == "card" and not el.get("prop")):
                     hit = {w.strip(".,:;()!?").lower() for w in lbl_words} & phys_words
                     if hit:
-                        warnings.append(f"[W-PROP-REQ] scene {sc_spec['id']}: {et} '{el.get('id')}' is labeled '{lbl}' without a prop - use 'type': 'prop' or attach 'prop' to the card")
+                        warnings.append(
+                            f"[W-PROP-REQ] scene {sc_spec['id']}: {et} '{el.get('id')}' is labeled '{lbl}' without an illustrated object - "
+                            f"prefer 'type': 'image' with a Google Flow PNG 'asset' (or attach 'prop' / use 'type': 'prop')"
+                        )
             code_ids = {el.get("id") for el in sc_spec.get("elements", []) if el.get("type") == "code"}
             for bi, bt in enumerate(sc_spec.get("beats", [])):
                 if "subscribe for more" in str(bt.get("to_sub", "")).lower():
@@ -362,6 +371,10 @@ def validate_spec(spec, tl=None):
                 f"[W-HOOK-PACING] Hook Pacing Gate: first 45s has only {n_hook_scenes} sub-scene(s) and {n_stage_changes} visual stage change(s) "
                 f"- split Scene 1-2 into 5-6 short 6-8s sub-scenes (s01a..s01e)"
             )
+        elif n_hook_scenes > 5:
+            warnings.append(
+                f"[W-HOOK-CUTS] Hook has {n_hook_scenes} scene cuts in the first 45s (>5) - prefer 3-4 sub-scenes with intra-scene beats"
+            )
     # Layout Diversity check for multi-scene explainers (>= 6 scenes)
     if len(spec["scenes"]) >= 6 and not meta.get("allow_monotony"):
         lay_dur = {}
@@ -383,6 +396,27 @@ def validate_spec(spec, tl=None):
                 )
     for aid, chaps, sids in check_asset_reuse(spec):
         warnings.append(f"[W-ASSET-REUSE] asset '{aid}' reused across {len(chaps)} chapters ({', '.join(sids)}) - keep 1 unique asset per concept")
+    # Object-Image-First advisory check: flag heavy generic card usage when few object images are present
+    if len(spec["scenes"]) >= 4:
+        n_imgs = sum(
+            1 for sc_s in spec["scenes"]
+            for el in (sc_s.get("elements") or [])
+            if el.get("type") == "image"
+        )
+        n_plain_cards = sum(
+            1 for sc_s in spec["scenes"]
+            for el in (sc_s.get("elements") or [])
+            if el.get("type") == "card" and not el.get("prop")
+        ) + sum(
+            len(sc_s.get("stages") or sc_s.get("cards") or sc_s.get("nodes") or [])
+            for sc_s in spec["scenes"]
+            if sc_s.get("template") in ("pipeline", "flow_ltr", "recap_grid", "full_diagram")
+        )
+        if n_plain_cards >= 8 and n_plain_cards > n_imgs * 2:
+            warnings.append(
+                f"[W-CARD-OVERUSE] project uses {n_plain_cards} icon cards/stage boxes vs only {n_imgs} object image(s) - "
+                f"generate Google Flow PNGs for physical objects/components and use 'type': 'image' instead of icon cards"
+            )
     t_range = meta.get("target_minutes")
     if isinstance(t_range, (list, tuple)) and len(t_range) == 2 and total_dur > 0:
         mins = total_dur / 60.0

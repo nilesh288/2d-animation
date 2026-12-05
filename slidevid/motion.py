@@ -6,13 +6,7 @@ Supports:
 - 6 distinct emphasis modes: underline, bracket, tint, lift, dim_others, ripple
 - Rock-steady 1.0x lock for terminal/code elements
 """
-import zlib
-from .anim import clamp, expo_out
-
-
-def stable_hash(s: str) -> int:
-    """Deterministic unsigned 32-bit hash independent of PYTHONHASHSEED."""
-    return zlib.crc32(str(s).encode("utf-8"))
+from .anim import clamp, expo_out, stable_id_hash as stable_hash
 
 ROLES = ("hero", "support", "data", "label", "connector", "background")
 

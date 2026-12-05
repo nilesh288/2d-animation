@@ -29,10 +29,10 @@ All commands run from the repository root. Never edit `slidevid/` code; fix layo
    Audio_setup/.venv_tts/bin/python .agents/skills/generate-voiceover/tts_generate.py projects/<name>/script.txt projects/<name>/voiceover.mp3
    ```
    Then pick the best available alignment source in this order:
-   - Pure-Python audio pause alignment (fast, zero extra deps): `python3 -m slidevid align projects/<name> --audio <file> --rms`
-   - Word timestamps (`words.json`): `python3 -m slidevid align projects/<name> --audio <file> --words projects/<name>/words.json`
-   - Local transcription: `python3 -m slidevid align projects/<name> --audio <file> --whisper` (slow on Pi; run once and reuse `words.json`)
-   - Estimate only: `python3 -m slidevid align projects/<name>` (fine for previews; sync can drift on long scenes)
+   - Audio-derived word timestamps: `python3 -m slidevid align projects/<name> --audio <file> --whisper` (slower on Pi; run once and reuse `words.json`).
+   - Kokoro chunk/word timestamps or external forced alignment: `python3 -m slidevid align projects/<name> --audio <file> --words projects/<name>/words.json` (external forced-aligned JSON gives exact word boundaries; Kokoro `words.json` pairs exact 1-sentence chunk durations with weighted word estimates).
+   - Coarse pause-based timing: `python3 -m slidevid align projects/<name> --audio <file> --rms` (fast, but not word-level).
+   - Estimate only: `python3 -m slidevid align projects/<name>` (preview only; timing can drift on long scenes).
 5. **Storyboard & Visual Inspection (Stage 3 Gate):**
    `python3 -m slidevid storyboard projects/<name>`
    **REQUIRED:** Open and visually inspect `projects/<name>/out/<name>_storyboard.png` (check text fit, visual variety, zero overlaps, and clean hero PNGs). Then verify freshness:

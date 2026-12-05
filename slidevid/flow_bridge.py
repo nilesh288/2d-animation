@@ -167,6 +167,8 @@ def _api_command(command: str, payload: dict | None = None, timeout_ms: int = 18
     except urllib.error.HTTPError as e:
         err_text = e.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"HTTP {e.code} error from DeepX bridge: {err_text}") from None
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise RuntimeError(f"Could not reach DeepX bridge at {api_base}: {e}") from None
     if not data.get("success"):
         raise RuntimeError(data.get("error", f"DeepX command '{command}' failed"))
     return data.get("result", {})
@@ -206,6 +208,10 @@ def fetch_manifest_assets(
     limit: int | None = None,
 ) -> dict:
     """Execute `assets_manifest.json` against the unmodified Deepx_extension bridge."""
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+    if delay_sec < 0:
+        raise ValueError("delay_sec cannot be negative")
     pdir = Path(project_dir)
     mp = pdir / "assets_manifest.json"
     if not mp.is_file():
@@ -223,7 +229,13 @@ def fetch_manifest_assets(
     dl_dir = Path.home() / "Downloads" / download_folder
     dl_dir.mkdir(parents=True, exist_ok=True)
 
-    status = check_bridge_status(api_base)
+    try:
+        status = check_bridge_status(api_base)
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError(
+            f"Could not reach DeepX bridge at {api_base}; open Google Flow in Chrome "
+            f"and confirm the extension bridge is running: {exc}"
+        ) from None
     if not status.get("extensionConnected"):
         raise RuntimeError(f"DeepX Chrome Extension is not connected to {api_base} (open Google Flow tab in Chrome)")
 

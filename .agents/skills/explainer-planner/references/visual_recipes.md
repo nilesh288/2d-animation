@@ -1,6 +1,6 @@
 # Visual Recipes (ByteByteGo Flat Editorial Style — `theme: "studio"`)
 
-Always use `theme: "studio"` (`#FAF9F6` warm-white editorial paper, pastel semantic blocks, crisp `1.5px` strokes, `2px` flat shadows). Pair progressive reveals with calm motion (`connect`, `flow` packet pills, `step`, `sub_beats`, `rotor`, `wave`) — **never** marching-dot `stream` animations.
+Always use `theme: "studio"` (`#FAF9F6` warm-white editorial paper, pastel semantic blocks, crisp `1.5px` strokes, `2px` flat shadows). Pair **Object-Image-First** Google Flow PNGs (`"type": "image"`) and progressive reveals with calm motion (`connect`, `flow` packet pills, `step`, `sub_beats`, `rotor`, `wave`) — **never** marching-dot `stream` animations, and **never** use generic icon `card`s when real objects/components (e.g., diodes, capacitors, resistors, oscillators, mixers, filters, antennas, chips, vehicles) can be illustrated as PNGs!
 
 ## 1. AI / LLMs & Neural Networks (`theme: "studio"`)
 - **Tokenization & Attention:** `grid` (1×5 token strip, `cells: ["How", "AI", "sees", "text", "?"]`, `active: [1, 2]`) -> clean `connect` to `stack` (`layers: ["Embedding", "Self-Attention", "Feed-Forward", "Logits"]`, `active: 1`) -> `gauge` (next-token probability) or `plot` (scaling curve).

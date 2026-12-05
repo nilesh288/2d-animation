@@ -856,14 +856,14 @@ def t_flow_ltr(sc, spec, with_title=True):
     stages = spec.get("stages") or spec.get("cards") or []
     n = max(1, min(len(stages), 4))
     gap = 1.05
-    cw = min(3.25, (13.8 - gap * (n - 1)) / n)
-    ch = 2.35
+    cw = min(3.45, (13.8 - gap * (n - 1)) / n)
+    ch = 3.05 if n <= 3 else 2.65
     tot = n * cw + (n - 1) * gap
     x0 = 8.0 - tot / 2.0 + cw / 2.0
     ids = []
     for i, st in enumerate(stages[:n]):
         sid = st.get("id") or f"s{i}"
-        _add_card_obj(sc, sid, x0 + i * (cw + gap), 5.35, cw, ch, st,
+        _add_card_obj(sc, sid, x0 + i * (cw + gap), 5.25, cw, ch, st,
                       default_style="accent" if i == n - 1 else "blue", show="start" if i == 0 else "beat")
         ids.append(sid)
         sc.step_order.append(sid)
@@ -878,18 +878,19 @@ def t_flow_ltr(sc, spec, with_title=True):
 
 
 def t_terminal_focus(sc, spec, with_title=True):
-    """Wide 1.0x locked terminal (8.8u) paired with compact right-side annotation card/pill."""
+    """Wide 1.0x locked terminal (8.2u) sized to its line count, paired with a right annotation card."""
     _init_layout_cam(sc, spec, with_title=with_title)
     lines = spec.get("lines") or []
+    term_h = max(2.35, min(4.7, (38.0 + 34.0 + max(2, len(lines)) * 46.0) / U))
     term_o = Obj(
-        spec.get("terminal_id", "term"), "code", 5.2 * U, 5.25 * U, 8.2 * U, 4.7 * U,
+        spec.get("terminal_id", "term"), "code", 5.2 * U, 5.25 * U, 8.2 * U, term_h * U,
         show="start", z=2, lines=lines, label=spec.get("terminal_label", "terminal"),
         highlight_lines=spec.get("highlight_lines", []), visible_lines=spec.get("visible_lines"),
         style="accent",
     )
     sc.add(term_o)
     note = spec.get("note") or spec.get("card") or {"icon": "terminal", "label": "Command Output", "sub": "verified at runtime"}
-    _add_card_obj(sc, note.get("id", "note_card"), 12.6, 5.25, 4.4, 2.3, note, default_style="blue", show="beat")
+    _add_card_obj(sc, note.get("id", "note_card"), 12.6, 5.25, 4.4, 2.55, note, default_style="blue", show="beat")
 
 
 def t_annotated_hero(sc, spec, with_title=True):

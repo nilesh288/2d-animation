@@ -4,7 +4,12 @@ is anchored to the moment its key word is spoken. Three timing sources:
   whisper  - faster-whisper word timestamps on the narration audio
   estimate - no alignment: spread words over the audio length (or wpm) - good enough for previews
 """
-import json, os, re, subprocess, difflib
+import difflib
+import json
+import math
+import os
+import re
+import subprocess
 
 STOP = {"the", "a", "an", "of", "to", "and", "in", "is", "it", "that", "this", "for", "on", "with", "as", "at", "by", "or", "its"}
 
@@ -14,22 +19,28 @@ def tokenize(s):
 
 
 def audio_duration(path):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
-                       capture_output=True, text=True)
-    try:
-        return float(r.stdout.strip())
-    except ValueError:
+    """Return a positive finite media duration, or None when ffprobe cannot read it."""
+    r = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
         return None
+    try:
+        duration = float(r.stdout.strip())
+    except (TypeError, ValueError):
+        return None
+    return duration if math.isfinite(duration) and duration > 0 else None
 
 
 # ------------------------------------------------------------ sources ----
 def load_words(path):
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         d = json.load(f)
     if isinstance(d, dict):
-        if d.get("words"):
+        if "words" in d:
             d = d["words"]
-        elif d.get("chunks"):
+        elif "chunks" in d:
             # Expand Kokoro chunk timestamps cleanly if only chunk spans are present
             exp = []
             for ch in d["chunks"]:
@@ -49,10 +60,26 @@ def load_words(path):
             d = [w for s in d["segments"] for w in s.get("words", [])]
         else:
             raise ValueError("words.json: expected a list, or an object with 'words', 'chunks', or 'segments'")
+    if not isinstance(d, list) or not d:
+        raise ValueError("words.json contains no word timestamps")
     out = []
-    for w in d:
+    previous_start = -1.0
+    for idx, w in enumerate(d):
+        if not isinstance(w, dict):
+            raise ValueError(f"words.json item {idx} must be an object")
         txt = w.get("word", w.get("text", ""))
-        out.append({"word": str(txt), "start": float(w["start"]), "end": float(w["end"])})
+        try:
+            start, end = float(w["start"]), float(w["end"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(f"words.json item {idx} needs numeric start/end values") from None
+        if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start:
+            raise ValueError(f"words.json item {idx} has invalid time range [{start}, {end}]")
+        if start < previous_start:
+            raise ValueError(f"words.json timestamps are out of order at item {idx}")
+        if not str(txt).strip():
+            raise ValueError(f"words.json item {idx} has an empty word")
+        out.append({"word": str(txt), "start": start, "end": end})
+        previous_start = start
     return out
 
 
@@ -168,7 +195,7 @@ def resolve_anchor(scene, beat, toks, step_idx=None):
     if aw:
         want = tokenize(aw)
         if want:
-            nth = int(beat.get("anchor_nth", 1))
+            nth = max(1, int(beat.get("anchor_nth", 1)))
             hits = [i for i, t in enumerate(toks) if t == want[0]]
             if not hits:
                 hits = [i for i, t in enumerate(toks) if t.startswith(want[0][:4]) and len(want[0]) >= 4]
@@ -217,6 +244,8 @@ def build_timeline(spec, words=None, audio=None, wpm=150.0, source="estimate", t
                 units.append((t, pause_after(b.get("text", "")) if k == len(toks) - 1 else 0.0))
             script += toks
     adur = audio_duration(audio) if audio else None
+    if audio and adur is None:
+        problems.append(f"could not read a valid audio duration from '{audio}'")
     if words is None:
         words, total = estimate_words(units, adur, wpm)
         source = "estimate"
@@ -245,7 +274,7 @@ def build_timeline(spec, words=None, audio=None, wpm=150.0, source="estimate", t
             if aw_sb:
                 want_sb = tokenize(aw_sb)
                 if want_sb:
-                    nth_sb = int(sb.get("anchor_nth", 1))
+                    nth_sb = max(1, int(sb.get("anchor_nth", 1)))
                     hits_sb = [k for k, tk_s in enumerate(toks) if tk_s == want_sb[0]]
                     if not hits_sb:
                         hits_sb = [k for k, tk_s in enumerate(toks) if tk_s.startswith(want_sb[0][:4]) and len(want_sb[0]) >= 4]

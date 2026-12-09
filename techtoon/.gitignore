@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+projects/*
+!projects/how_dns_works/
+projects/how_dns_works/*
+!projects/how_dns_works/story.json
+.env

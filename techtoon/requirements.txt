@@ -1,0 +1,7 @@
+numpy
+Pillow>=10.1
+opencv-python-headless
+# optional, for `python -m techtoon voice` (Gemini Charon + Whisper beat alignment, or Kokoro/edge fallbacks)
+# google-genai
+# faster-whisper
+# edge-tts

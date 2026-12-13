@@ -64,7 +64,7 @@ def main():
             p.add_argument("--res", default=None, help="override resolution WxH (e.g. 854x480 or 1280x720)")
             p.add_argument("--fps", type=int, default=None, help="override FPS (e.g. 24 or 30)")
             p.add_argument("--chapter", help="re-render only this chapter id")
-            p.add_argument("--jobs", type=int, help="chapters rendered in parallel (default: CPU count)")
+            p.add_argument("--jobs", type=int, default=1, help="chapters rendered in parallel (default: 1; benchmark before increasing)")
             p.add_argument("--crf", type=int, default=20, help="quality, lower is better and larger")
             p.add_argument("--outro", default=None, help="optional outro MP4 path (overrides meta.outro_video)")
     a = ap.parse_args()

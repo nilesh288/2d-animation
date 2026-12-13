@@ -437,7 +437,7 @@ class Factory:
 
         words_available = speech_words or []
         for element in node.get("elements", []):
-            start = float(element.get("start", 0))
+            start = element_start(element)
             duration = max(0.001, float(element.get("duration", 0.45)))
             progress = max(0.0, min(1.0, (elapsed - start) / duration))
             if progress <= 0:

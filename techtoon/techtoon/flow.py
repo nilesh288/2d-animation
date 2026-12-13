@@ -159,8 +159,6 @@ def _generate(api, model, job, dl_dir, folder, tag):
 def fetch(project, story, api=API, model=MODEL, force=False, delay=5.0, downloads=None, takes=2, only=None):
     """Generate `takes` versions of each image, score them, keep the best one."""
     api = api.rstrip("/")
-    if not _get(f"{api}/status").get("extensionConnected"):
-        raise SystemExit("Bridge is running but the Chrome extension is not connected.")
     project = Path(project).resolve()
     assets, spare = project / "assets", project / "assets" / "_takes"
     spare.mkdir(parents=True, exist_ok=True)
@@ -168,7 +166,12 @@ def fetch(project, story, api=API, model=MODEL, force=False, delay=5.0, download
     dl_dir = Path(downloads or Path.home() / "Downloads") / folder
     todo = [j for j in jobs(story)
             if (only == j["id"]) or (only is None and (force or not (assets / j["file"]).is_file()))]
-    print(f"{len(todo)} image(s), {takes} take(s) each")
+    if not todo:
+        print("No Google Flow fallback assets requested; native 2D project needs no bridge.")
+        return
+    if not _get(f"{api}/status").get("extensionConnected"):
+        raise SystemExit("Flow fallback requested, but the DeepX Chrome extension is not connected.")
+    print(f"{len(todo)} Flow fallback image(s), {takes} take(s) each")
     seen = set()
     for n, job in enumerate(todo, 1):
         results = []

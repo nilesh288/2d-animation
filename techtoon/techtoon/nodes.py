@@ -182,12 +182,11 @@ class Factory:
         from PIL import ImageFont
         width = max(80, int(node.get("width", 900)))
         height = max(80, int(node.get("height", 520)))
-        key = ("diagram", node["id"], int(max(0.0, elapsed) * 15))
         def make():
             im = Image.new("RGBA", (width * SS, height * SS), (0, 0, 0, 0))
             d = ImageDraw.Draw(im)
             palette = {"text": self.theme["text"], "muted": self.theme["muted"], "accent": self.theme["accent"],
-                       "accent2": self.theme["accent2"], "white": (255,255,255), "cyan": (34,211,238),
+                       "accent2": self.theme["accent2"], "panel": self.theme["panel"], "white": (255,255,255), "cyan": (34,211,238),
                        "blue": (59,130,246), "amber": (245,158,11), "green": (34,197,94),
                        "red": (239,68,68), "purple": (168,85,247)}
             def col(v, default):
@@ -231,4 +230,4 @@ class Factory:
                     except OSError: ft=self._font(e.get("font_size",30))
                     d.text((px(x),px(y)),shown,font=ft,fill=col(e.get("color","text"),self.theme["text"]),anchor=e.get("anchor","lt"))
             return Sprite(im,SS)
-        return self._get(key,make)
+        return make()

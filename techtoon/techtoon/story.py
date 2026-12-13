@@ -174,6 +174,8 @@ def validate(story):
                         errors.append(f"{label}: unsupported native symbol '{element.get('name')}'")
                     if element_type == "text" and not isinstance(element.get("text"), str):
                         errors.append(f"{label}: text element needs a string text field")
+                    if "sync_word" in element and (not isinstance(element["sync_word"], str) or not element["sync_word"].strip()):
+                        errors.append(f"{label}: sync_word must be a non-empty string")
                     if element_type in ("line", "arrow", "polyline"):
                         points = element.get("points")
                         if not isinstance(points, list) or len(points) < 2 or any(
@@ -181,7 +183,7 @@ def validate(story):
                             for p in points
                         ):
                             errors.append(f"{label}: points must contain at least two finite [x, y] pairs")
-                    for field in ("x", "y", "w", "h", "r", "start", "duration", "font_size", "word_delay", "stroke_width"):
+                    for field in ("x", "y", "w", "h", "r", "start", "duration", "font_size", "word_delay", "stroke_width", "sync_offset"):
                         if field in element and not _finite_number(element[field]):
                             errors.append(f"{label}: {field} must be finite numeric")
                     duration_value = element.get("duration", 0.45)

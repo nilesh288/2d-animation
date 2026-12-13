@@ -256,17 +256,23 @@ def ensure_word_alignments(project, story, force=False):
                                 cursor = end
                     coverage = sum(span is not None for span in mapped) / max(1, len(mapped))
                     if coverage >= 0.55:
-                        for i, span in enumerate(mapped):
-                            if span is not None:
+                        cursor = 0
+                        while cursor < len(mapped):
+                            if mapped[cursor] is not None:
+                                cursor += 1
                                 continue
-                            prev = next((mapped[j][1] for j in range(i-1, -1, -1) if mapped[j] is not None), 0.0)
-                            nxt = next((mapped[j][0] for j in range(i+1, len(mapped)) if mapped[j] is not None), seconds)
-                            weights = [max(1, len(wanted[j])) for j in range(i, len(mapped)) if mapped[j] is None]
-                            rank = sum(1 for j in range(i) if mapped[j] is None)
-                            count = max(1, len(weights))
-                            left = prev + (nxt-prev) * rank / count
-                            right = prev + (nxt-prev) * (rank+1) / count
-                            mapped[i] = (left, right)
+                            run_start = cursor
+                            while cursor < len(mapped) and mapped[cursor] is None:
+                                cursor += 1
+                            left = mapped[run_start - 1][1] if run_start > 0 and mapped[run_start - 1] else 0.0
+                            right = mapped[cursor][0] if cursor < len(mapped) and mapped[cursor] else seconds
+                            run_weights = [max(1, len(wanted[j])) for j in range(run_start, cursor)]
+                            total_weight = float(sum(run_weights)) or 1.0
+                            position = left
+                            for j, weight in zip(range(run_start, cursor), run_weights):
+                                next_position = position + (right - left) * weight / total_weight
+                                mapped[j] = (position, next_position)
+                                position = next_position
                         aligned = [
                             {"word": word, "start": round(max(0.0, span[0]), 4),
                              "end": round(min(seconds, max(span[0] + 0.01, span[1])), 4)}

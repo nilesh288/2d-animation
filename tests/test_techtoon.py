@@ -14,6 +14,7 @@ from PIL import Image
 from techtoon.techtoon import audio, flow, images, story, voice
 from techtoon.techtoon.gfx import THEMES
 from techtoon.techtoon.nodes import Factory
+from techtoon.techtoon.render import Chapter
 
 
 class TechToonValidationTests(unittest.TestCase):
@@ -82,6 +83,21 @@ class NativeDrawingTests(unittest.TestCase):
             self.assertEqual(int(early.mips[0][..., 3].sum()), 0)
             self.assertGreater(int(late.mips[0][..., 3].sum()), 0)
 
+    def test_native_object_can_enter_on_a_spoken_word(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = Factory(tmp, {"assets": {}}, THEMES["midnight"])
+            node = {
+                "id": "cpu_sync", "type": "diagram", "width": 300, "height": 240,
+                "elements": [{"type": "symbol", "name": "cpu", "x": 50, "y": 30, "w": 200, "h": 180,
+                              "sync_word": "processor", "duration": 0.5}],
+            }
+            cues = [{"word": "This", "start": 0.0, "end": 0.1},
+                    {"word": "processor", "start": 0.4, "end": 0.8}]
+            before = factory.diagram(node, 0.2, speech_words=cues, speech_time=0.2, speech_offset=0.0)
+            during = factory.diagram(node, 0.6, speech_words=cues, speech_time=0.6, speech_offset=0.0)
+            self.assertEqual(int(before.mips[0][..., 3].sum()), 0)
+            self.assertGreater(int(during.mips[0][..., 3].sum()), 0)
+
 
 class AlignmentAndAudioTests(unittest.TestCase):
     def test_estimated_word_alignment_is_monotonic_and_bounded(self):
@@ -119,6 +135,45 @@ class AlignmentAndAudioTests(unittest.TestCase):
             self.assertLess(score, 70)
             self.assertTrue(any("visible subject" in problem or "too small" in problem for problem in problems))
 
+
+
+class TimelineEventTests(unittest.TestCase):
+    def test_repeated_show_hide_cycles_restore_node_visibility(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = Factory(tmp, {"assets": {}}, THEMES["midnight"])
+            spec = {
+                "id": "events",
+                "nodes": [{"id": "core", "type": "stat", "at": [960, 540], "value": 1}],
+                "beats": [
+                    {"say": "Show the object.", "do": [{"show": "core"}]},
+                    {"say": "Hide the object.", "do": [{"hide": "core"}]},
+                    {"say": "Show the object again.", "do": [{"show": "core"}]},
+                ],
+            }
+            chapter = Chapter(spec, [(0, 1, None), (1, 2, None), (2, 3, None)],
+                              3.0, factory, THEMES["midnight"], {"captions": False})
+            self.assertGreater(chapter.presence("core", 0.5)[0], 0.9)
+            self.assertLess(chapter.presence("core", 1.5)[0], 0.01)
+            self.assertGreater(chapter.presence("core", 2.5)[0], 0.9)
+
+    def test_spotlight_respects_its_action_delay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = Factory(tmp, {"assets": {}}, THEMES["midnight"])
+            spec = {
+                "id": "spot",
+                "nodes": [
+                    {"id": "a", "type": "stat", "at": [700, 540], "value": 1},
+                    {"id": "b", "type": "stat", "at": [1200, 540], "value": 2},
+                ],
+                "beats": [
+                    {"say": "Focus on A.", "do": [{"spotlight": "a", "delay": 0.4}]},
+                    {"say": "Continue.", "do": []},
+                ],
+            }
+            chapter = Chapter(spec, [(0, 1, None), (1, 2, None)],
+                              2.0, factory, THEMES["midnight"], {"captions": False})
+            self.assertLess(chapter.focus_level("b", 0.2), 0.01)
+            self.assertGreater(chapter.focus_level("b", 0.8), 0.5)
 
 if __name__ == "__main__":
     unittest.main()

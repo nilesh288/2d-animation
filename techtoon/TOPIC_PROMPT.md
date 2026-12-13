@@ -16,7 +16,7 @@ Geometry:
 - `rect`, `rounded_rect`, `ellipse`, `circle`: x/y/w/h or x/y/r, fill, stroke, stroke_width, start, duration.
 - `line`, `arrow`, `polyline`: points as local [x,y] pairs, stroke, stroke_width, start, duration.
 - `text`: text, x/y, color, font_size, anchor, start, word_delay.
-- `symbol`: name, x/y/w/h, stroke, fill, stroke_width, start, duration.
+- `symbol`: name, x/y/w/h, stroke, fill, stroke_width, start, duration, `sync_word`, `sync_offset`.
 
 Native symbol names: cpu, gpu, chip, microchip, memory, server, server_rack, router, monitor, display, laptop, phone, smartphone, satellite, satellite_dish, database, db, cloud, internet_cloud, globe, earth, battery, speaker, audio_speaker, headphones, microphone, mic, camera, webcam, gear, cog, motor, engine, car, vehicle, antenna, dish, wifi, fan, cooling_fan, packet, data_packet, waveform, signal, circuit.
 
@@ -28,7 +28,7 @@ Theme colors: text, muted, accent, accent2, panel; named colours include white, 
 3. Reuse the same object across beats; progressively reveal its parts, labels, connections and changing state.
 4. Use `show`, `hide`, `send`, `highlight`, `spotlight` and camera actions to coordinate the scene.
 5. Use element `start` and `duration` to animate diagram construction.
-6. Use `"sync":true` on text elements whose words should follow the narration. TechToon uses per-beat word timestamp JSON created by `python -m techtoon align projects/<topic>`. Install `faster-whisper` for speech-derived word timestamps; without it, deterministic estimated timings are used.
+6. Use `"sync":true` on text elements whose words should follow the narration. Use `"sync_word":"packet"` on a symbol or shape to begin its entrance when that spoken word is heard; `sync_offset` adjusts the cue by seconds. TechToon uses per-beat word timestamp JSON created by `python -m techtoon align projects/<topic>`. Install `faster-whisper` for speech-derived word timestamps; without it, deterministic estimated timings are used.
 7. Keep labels concise; narration carries the explanation. Avoid paragraphs in the visual layer.
 8. Verify protocol steps, physical mechanisms and numerical claims. Do not invent values.
 

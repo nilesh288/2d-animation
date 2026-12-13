@@ -22,3 +22,6 @@ description: Create a narrated YouTube technical explainer using TechToon native
 
 8. **Word synchronization:** set `sync:true` on narration-matched diagram labels and run `python -m techtoon align projects/<name>`. Install faster-whisper for speech-derived word timestamps; without it, estimated timing is used.
 9. **Raspberry Pi scratch workspace:** when RAM permits, use `--work-dir /dev/shm/techtoon` to keep intermediate chapter renders and audio mixes off the microSD. Keep the final MP4 in the project's `out/` folder.
+
+
+For true narration-led object entrances, add `sync_word: "packet"` (or the exact spoken word) to any diagram element. Text elements use `sync: true` for progressive word reveal. Run `python -m techtoon align projects/<topic>` before rendering. faster-whisper provides speech-derived word timestamps; without it, estimated timings are used.

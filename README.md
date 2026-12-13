@@ -38,3 +38,6 @@ See techtoon/TOPIC_PROMPT.md for the storyboard authoring contract and techtoon/
 
 
 On Raspberry Pi, optional intermediate workspace: `python -m techtoon render projects/<topic> --jobs 1 --work-dir /dev/shm/techtoon`. This keeps temporary chapter files and the audio mix off the microSD; check available `/dev/shm` capacity first. The final MP4 remains in `projects/<topic>/out/`.
+
+
+For true narration-led object entrances, add `sync_word: "packet"` (or the exact spoken word) to any diagram element. Text elements use `sync: true` for progressive word reveal. Run `python -m techtoon align projects/<topic>` before rendering. faster-whisper provides speech-derived word timestamps; without it, estimated timings are used.

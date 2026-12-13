@@ -179,7 +179,7 @@ class Factory:
         return self._get(("stat", node["id"], value), make)
 
 
-    def diagram(self, node, elapsed=0.0, speech_words=None, speech_time=None):
+    def diagram(self, node, elapsed=0.0, speech_words=None, speech_time=None, speech_offset=0.0):
         """Rasterize editable vector elements; no generated PNG is needed for native diagrams."""
         import re
         import math
@@ -213,6 +213,16 @@ class Factory:
         def token(value):
             return re.sub(r"[^a-z0-9']+", "", str(value).lower().replace("’", "'"))
 
+        def element_start(element):
+            base = float(element.get("start", 0))
+            sync_word = element.get("sync_word")
+            if sync_word and speech_words:
+                needle = token(sync_word)
+                cue = next((item for item in speech_words if token(item.get("word", "")) == needle), None)
+                if cue is not None:
+                    return float(cue["start"]) - float(speech_offset) + float(element.get("sync_offset", 0.0))
+            return base
+
         def visible_words(element):
             target_words = str(element.get("text", "")).split()
             if element.get("sync") and speech_words and speech_time is not None:
@@ -230,7 +240,7 @@ class Factory:
                         if speech_time >= float(speech_words[found]["start"]):
                             visible.append(word)
                         cursor = found + 1
-                    elif elapsed - float(element.get("start", 0)) >= word_index * delay:
+                    elif elapsed - element_start(element) >= word_index * delay:
                         visible.append(word)
                 return tuple(visible)
             delay = max(0.01, float(element.get("word_delay", 0.12)))
@@ -239,7 +249,7 @@ class Factory:
 
         states = []
         for element in node.get("elements", []):
-            start = float(element.get("start", 0))
+            start = element_start(element)
             duration = max(0.001, float(element.get("duration", 0.45)))
             progress = max(0.0, min(1.0, (elapsed - start) / duration))
             if element.get("type") == "text":

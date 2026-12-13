@@ -351,7 +351,7 @@ class Chapter:
             back = self.focus_level(nid, t)
             alpha = m["alpha"] * fade * (1 - 0.6 * back)
             if kind == "diagram":
-                sprite = self.f.diagram(node, age, speech_words=speech_words, speech_time=speech_time)
+                sprite = self.f.diagram(node, age, speech_words=speech_words, speech_time=speech_time, speech_offset=(t - age) - speech_start)
             elif kind == "image":
                 sprite = self.f.image(node["asset"], node.get("size", 360))
             elif kind == "card":

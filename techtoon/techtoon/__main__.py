@@ -25,15 +25,15 @@ STARTER = {
                   {"id": "core", "type": "diagram", "at": [960, 570], "width": 900, "height": 500,
                    "elements": [
                        {"type": "symbol", "name": "cpu", "x": 315, "y": 90, "w": 270, "h": 270,
-                        "stroke": "accent", "fill": "panel", "start": 0.0, "duration": 0.8},
+                        "stroke": "accent", "fill": "panel", "sync_word": "processor", "start": 0.0, "duration": 0.8},
                        {"type": "text", "x": 450, "y": 400, "text": "Processor executes instructions", "anchor": "mm",
-                        "font_size": 32, "sync": true, "start": 0.1, "word_delay": 0.16},
+                        "font_size": 32, "sync": True, "start": 0.1, "word_delay": 0.16},
                        {"type": "arrow", "points": [[450, 265], [450, 330]], "stroke": "accent2",
-                        "start": 0.8, "duration": 0.5}
+                        "sync_word": "coordinates", "start": 0.8, "duration": 0.5}
                    ]}],
         "beats": [{"say": "This processor executes instructions and coordinates the entire system.",
                    "camera": {"focus": ["core"], "max_zoom": 1.1},
-                   "do": [{"show": "title"}, {"show": "core"}]}],
+                   "do": [{"show": "title", "delay": 0.0}, {"show": "core", "delay": 0.0}]}],
     }],
 }
 

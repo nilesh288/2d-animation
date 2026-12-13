@@ -43,3 +43,6 @@ Do not claim YouTube readiness based only on a successful render command.
 Prefer `symbol` elements inside `diagram` nodes for supported objects such as CPU, GPU, chip, server, router, monitor, laptop, smartphone, satellite, database, cloud, globe, battery, speaker, microphone, camera, gear, motor, engine, car, antenna, Wi-Fi, fan, packet and waveform. Use geometry for custom objects or parts that need precise mechanism detail.
 
 For labels that should appear exactly as the spoken words are heard, set `"sync": true` on the text element and run `python -m techtoon align projects/<name>`. Word timestamps use faster-whisper when installed; otherwise the tool writes estimated timings and reports that they are estimated. Do not claim estimates are forced-aligned.
+
+
+For true narration-led object entrances, add `sync_word: "packet"` (or the exact spoken word) to any diagram element. Text elements use `sync: true` for progressive word reveal. Run `python -m techtoon align projects/<topic>` before rendering. faster-whisper provides speech-derived word timestamps; without it, estimated timings are used.

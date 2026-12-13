@@ -18,13 +18,19 @@ STARTER = {
         "music_gain": 0.05,
         "sfx": True,
     },
-    "assets": {"chip": {"kind": "object", "art": "chip", "prompt": "a microprocessor chip with glowing circuit traces"}},
+    "assets": {},
     "chapters": [{
         "id": "c1", "kicker": "Introduction",
         "nodes": [{"id": "title", "type": "headline", "text": "My Topic"},
-                  {"id": "chip", "type": "image", "asset": "chip", "at": [960, 580], "size": 420}],
-        "beats": [{"say": "Here is the idea we will explore today.", "camera": {"focus": ["chip"], "max_zoom": 1.1},
-                   "do": [{"show": "title"}, {"show": "chip"}]}],
+                  {"id": "core", "type": "diagram", "at": [960, 570], "width": 900, "height": 500,
+                   "elements": [
+                       {"type": "rounded_rect", "x": 270, "y": 130, "w": 360, "h": 150, "fill": "panel", "stroke": "accent", "start": 0.1},
+                       {"type": "text", "x": 450, "y": 190, "text": "Native 2D object", "anchor": "mm", "font_size": 34, "start": 0.4},
+                       {"type": "arrow", "points": [[450, 300], [450, 390]], "stroke": "accent2", "start": 1.0},
+                       {"type": "text", "x": 450, "y": 420, "text": "Drawn and animated by TechToon", "anchor": "mm", "font_size": 25, "start": 1.3}
+                   ]}],
+        "beats": [{"say": "Here is the idea we will explore today.", "camera": {"focus": ["core"], "max_zoom": 1.1},
+                   "do": [{"show": "title"}, {"show": "core"}]}],
     }],
 }
 

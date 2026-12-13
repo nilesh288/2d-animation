@@ -89,6 +89,9 @@ def jobs(story):
     meta = story.get("meta", {})
     style = STYLES.get(meta.get("style", "iso3d"), meta.get("style"))
     for aid, a in story.get("assets", {}).items():
+        # Native 2D is the default. Google Flow is opt-in for exceptional artwork.
+        if a.get("source", "native") != "flow":
+            continue
         if a["kind"] == "plate":
             prompt = (f"{a['prompt']}, {style}, wide cinematic 16:9 environment, deep perspective, dark and "
                       f"low-contrast with a calm uncluttered centre for foreground elements, {NEGATIVE}")

@@ -175,3 +175,60 @@ class Factory:
             d.text((cx, (pad + 164) * SS), cap, font=g, fill=self.theme["muted"], anchor="mm")
             return Sprite(im, SS)
         return self._get(("stat", node["id"], value), make)
+
+
+    def diagram(self, node, elapsed=0.0):
+        """Draw an editable, narration-timed 2D diagram without external artwork."""
+        from PIL import ImageFont
+        width = max(80, int(node.get("width", 900)))
+        height = max(80, int(node.get("height", 520)))
+        key = ("diagram", node["id"], int(max(0.0, elapsed) * 15))
+        def make():
+            im = Image.new("RGBA", (width * SS, height * SS), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            palette = {"text": self.theme["text"], "muted": self.theme["muted"], "accent": self.theme["accent"],
+                       "accent2": self.theme["accent2"], "white": (255,255,255), "cyan": (34,211,238),
+                       "blue": (59,130,246), "amber": (245,158,11), "green": (34,197,94),
+                       "red": (239,68,68), "purple": (168,85,247)}
+            def col(v, default):
+                if v is None: return default
+                if isinstance(v, (list, tuple)): return tuple(v)
+                if isinstance(v, str) and v.startswith("#"):
+                    h=v[1:]; return tuple(int(h[i:i+2],16) for i in (0,2,4))
+                return palette.get(v, default)
+            def px(v): return int(float(v)*SS)
+            for e in node.get("elements", []):
+                start=float(e.get("start",0)); dur=max(.001,float(e.get("duration",.45)))
+                p=max(0.0,min(1.0,(elapsed-start)/dur))
+                if p <= 0: continue
+                typ=e.get("type","rect"); stroke=col(e.get("stroke","accent"),self.theme["accent"])
+                fill=col(e.get("fill"),(0,0,0,0)); sw=max(1,px(e.get("stroke_width",4)))
+                x,y=float(e.get("x",0)),float(e.get("y",0)); w,h=float(e.get("w",100)),float(e.get("h",80))
+                box=(px(x),px(y),px(x+w),px(y+h))
+                if typ in ("rect","rounded_rect","ellipse","circle"):
+                    if typ=="circle":
+                        rad=float(e.get("r",w/2)); box=(px(x-rad),px(y-rad),px(x+rad),px(y+rad))
+                    if typ in ("ellipse","circle"): d.ellipse(box,fill=fill,outline=stroke,width=sw)
+                    elif typ=="rounded_rect": d.rounded_rectangle(box,radius=px(e.get("radius",18)),fill=fill,outline=stroke,width=sw)
+                    else: d.rectangle(box,fill=fill,outline=stroke,width=sw)
+                elif typ in ("line","arrow","polyline"):
+                    pts=[(px(a),px(b)) for a,b in e.get("points",[[x,y],[x+w,y+h]])]
+                    if len(pts)>=2:
+                        if typ in ("line","arrow") and len(pts)==2 and p<1:
+                            a,b=pts; pts=[a,(int(a[0]+(b[0]-a[0])*p),int(a[1]+(b[1]-a[1])*p))]
+                        d.line(pts,fill=stroke,width=sw,joint="curve")
+                        if typ=="arrow" and p>=.98:
+                            import math
+                            a,b=pts[-2],pts[-1]; ang=math.atan2(b[1]-a[1],b[0]-a[0]); L=px(e.get("head",16))
+                            q1=(int(b[0]-L*math.cos(ang-.55)),int(b[1]-L*math.sin(ang-.55)))
+                            q2=(int(b[0]-L*math.cos(ang+.55)),int(b[1]-L*math.sin(ang+.55)))
+                            d.polygon([b,q1,q2],fill=stroke)
+                elif typ=="text":
+                    words=str(e.get("text","")).split(); delay=max(.01,float(e.get("word_delay",.12)))
+                    count=min(len(words),max(0,int((elapsed-start)/delay)+1))
+                    shown=" ".join(words[:count]); size=px(e.get("font_size",30))
+                    try: ft=ImageFont.truetype(self.font_path or "DejaVuSans-Bold.ttf",size)
+                    except OSError: ft=self._font(e.get("font_size",30))
+                    d.text((px(x),px(y)),shown,font=ft,fill=col(e.get("color","text"),self.theme["text"]),anchor=e.get("anchor","lt"))
+            return Sprite(im,SS)
+        return self._get(key,make)

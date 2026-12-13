@@ -80,7 +80,9 @@ class Chapter:
         n = self.nodes[nid]
         x, y = n["at"]
         kind = n["type"]
-        if kind == "image":
+        if kind == "diagram":
+            sp = self.f.diagram(n, 10.0)
+        elif kind == "image":
             sp = self.f.image(n["asset"], n.get("size", 360))
             w, h = sp.size
             extra = (130 if n.get("sublabel") else 95) if n.get("label") else 0
@@ -329,7 +331,9 @@ class Chapter:
             m.update(M.ENTRANCES[name](age / M.ENTER_TIME))
             back = self.focus_level(nid, t)
             alpha = m["alpha"] * fade * (1 - 0.6 * back)
-            if kind == "image":
+            if kind == "diagram":
+                sprite = self.f.diagram(node, age)
+            elif kind == "image":
                 sprite = self.f.image(node["asset"], node.get("size", 360))
             elif kind == "card":
                 sprite = self.f.card(node, max(0, int((age - 0.5) / node.get("line_delay", 0.7)) + 1) if age > 0.5 else 0)

@@ -1,42 +1,31 @@
-# Turn a tech topic into story.json
+# TechToon storyboard authoring prompt
 
-Paste the text below into an AI assistant, save the reply as `projects/<name>/story.json`,
-then run `check` and `storyboard`.
+Create a technically accurate 2D explainer about <TOPIC>, <DURATION> minutes, for <AUDIENCE>. Output valid JSON only. The framework is native-first: do not request generated images for ordinary technical objects.
 
----
+## Visual direction
+Build the story from native editable 2D geometry: diagrams, vector objects, labeled parts, arrows, signal paths, packet movement, waveforms, timelines, charts and step-by-step mechanism reveals. Use clean editorial technical styling, strong hierarchy, restrained palette and continuous camera movement. No people, generic slide decks, floating card collections, decorative loops or irrelevant stock art.
 
-Write a story.json for a cinematic 2D explainer about **<TOPIC>** (<N> minutes, audience: <WHO>).
-No people or characters. Reply with JSON only.
+Google Flow is a last resort for a required subject genuinely difficult to represent with native geometry (bespoke organic artwork or unusually detailed hero artwork). Only such assets may be marked "source":"flow". Never use Flow for chips, routers, computers, servers, phones, databases, network diagrams, arrows, icons, charts or screens.
 
-{"meta": {"title", "theme": "porcelain|studio|midnight", "style": "iso3d|clay|glass|flat", "fps": 30, "wpm": 150, "captions": false, "progress_bar": false, "music": "ambient", "music_gain": 0.05, "sfx": true, "outro_video": "<optional path to outro mp4>"},
- "assets": {"<id>": {"kind": "object|plate", "prompt": "subject only", "key": "green|magenta|white",
-                     "aspect": "1:1|16:9", "art": "laptop|server|database|globe|chip"}},
- "chapters": [{"id": "c1", "kicker": "short name", "transition": "auto|zoom|whip|wipe|dissolve",
-   "plate": "<plate asset id, optional>", "nodes": [...], "beats": [...]}]}
+## Story structure
+The JSON has meta, assets and chapters. Use 4–7 chapters for a 6–10 minute video. Each chapter explains one causal stage. Each beat contains one natural spoken sentence (normally 8–18 words), optional camera focus, and actions such as show/hide/send/highlight. Every beat must cause a visible change related to the words being spoken.
 
-Canvas: world units; 1920x1080 is one screen at zoom 1, but a chapter may spread far wider
-(x from 0 to 3000, y from 0 to 1400). The camera frames whatever you focus on.
+## Native diagram node
+A diagram node has id, type:"diagram", at:[center_x,center_y], width, height and elements. Element coordinates are local to the diagram's top-left.
+Supported elements:
+- rect, rounded_rect, ellipse, circle: x/y/w/h or x/y/r, fill, stroke, stroke_width, start, duration.
+- line, arrow, polyline: points as local [x,y] pairs, stroke, stroke_width, start, duration.
+- text: text, x/y, color, font_size, anchor, start, word_delay. Text reveals word by word.
+Theme colors: text, muted, accent, accent2; named colors include white, cyan, blue, amber, green, red and purple; hex RGB is also accepted.
 
-Nodes (all have id, type):
-- image: asset, at [x,y], size (height, about 300-440), label, sublabel
-- link: from, to (node ids), bend, label
-- card: at, title, lines[], width
-- code: at, text (\n for lines), speed
-- stat: at, value (number or string), prefix, suffix, caption
-- headline: text, y, align "center|left" (fixed to the screen)
-Optional "enter": rise|materialize|drop|glide|reveal|bloom (leave out for automatic).
+## Narration-to-animation rules
+1. Every beat should construct a component, reveal a label, draw a connection, move a signal, change a state, zoom to a detail or transition.
+2. Time element reveals in the same causal order as narration. Do not reveal the complete diagram before it is explained.
+3. Keep labels short; narration carries the explanation. Never put paragraphs inside visuals.
+4. Reuse and transform objects across beats instead of replacing each scene with unrelated pictures.
+5. Keep text readable at 1080p and avoid overlaps.
+6. Make transitions causal; no motion merely to keep the screen moving.
+7. Verify protocol steps, physical mechanisms and numerical claims. Do not invent values.
+8. End with a mechanism summary and a visual callback to the opening question.
 
-Beats: {"say": "...", "camera": {"focus": ["id", ...] or "all", "max_zoom": 1.45}, "do": [actions]}
-Actions (add "delay" seconds if needed): {"show": id} {"hide": id}
-{"send": linkId, "label": "short", "reverse": true, "time": 1.4}
-{"spotlight": [ids]} (lasts for this beat) {"highlight": id}
-
-Rules:
-- 3-5 chapters; one journey or system per chapter, laid out spatially (about 700 apart).
-- Beats are one sentence, under 20 words. Move the camera or change something meaningful each beat.
-- Animate only what the sentence is about. Headlines sparingly (opening and closing). No bullet-list chapters.
-- At most 6 objects visible. Keep labels under 4 words.
-- Asset prompts describe one physical, recognisable object in detail (shape, materials, key parts).
-  Use a visual metaphor for abstract ideas. No text or screens full of text inside images.
-- Plates are calm environments without foreground objects.
-- Check technical facts; do not invent numbers.
+Return JSON only. Ensure ids are unique, dimensions are positive and camera focus ids exist in the chapter.

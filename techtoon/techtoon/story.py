@@ -5,7 +5,7 @@ from pathlib import Path
 from . import motion, voice
 from .gfx import THEMES
 
-NODES = ("image", "link", "card", "code", "stat", "headline", "terminal")
+NODES = ("image", "link", "card", "code", "stat", "headline", "terminal", "diagram")
 ACTIONS = ("show", "hide", "send", "spotlight", "highlight", "run", "camera")
 
 
@@ -69,6 +69,15 @@ def validate(story):
                 continue
             if kind == "image" and node.get("asset") not in assets:
                 errors.append(f"{where}: unknown asset '{node.get('asset')}'")
+            if kind == "diagram":
+                if not isinstance(node.get("elements"), list) or not node.get("elements"):
+                    errors.append(f"{where}: diagram needs a non-empty elements array")
+                allowed = ("rect", "rounded_rect", "ellipse", "circle", "line", "arrow", "polyline", "text")
+                for j, element in enumerate(node.get("elements", [])):
+                    if not isinstance(element, dict) or element.get("type", "rect") not in allowed:
+                        errors.append(f"{where}: invalid diagram element at index {j}")
+                    elif element.get("type") == "text" and "text" not in element:
+                        errors.append(f"{where}: diagram text element {j} needs text")
             if kind not in ("link", "headline") and "at" not in node:
                 errors.append(f"{where}: needs 'at': [x, y]")
             required = {"link": ("from", "to"), "card": ("title",), "code": ("text",),

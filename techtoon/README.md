@@ -1,44 +1,39 @@
-# techtoon: cinematic 2D explainers for tech topics (no characters)
+# TechToon — native-first 2D explainer engine
 
-One `story.json` becomes a 1080p30 MP4.
+TechToon creates continuous-canvas technical explainers from story.json. Native diagrams and vector objects are the default. Google Flow is an opt-in fallback for exceptional artwork, never the normal way to create every object.
 
-## What makes it not look like slides
-- Each chapter is one large canvas. A camera travels, zooms and pulls back between ideas.
-- Objects enter in varied ways (focus-in, spring drop, rise, bloom, glide), never twice in a row.
-- Motion follows the narration: links draw themselves, data travels with a light trail, arrival
-  ripples, spotlight blurs what is not being discussed, numbers count, terminals type.
-- Nothing loops for decoration. Chapters change by zoom, whip, wipe or dissolve.
-- Themes: `porcelain` / `studio` (light paper default, clean no-captions & no-progress-bar canvas), `midnight` (dark).
-- Audio: PulseFrame Gemini `Charon` primary voice (or offline Kokoro fallback) + `ambient` chord bed with O(N) speech ducking + chapter/beat SFX + 2-pass `-14 LUFS` mastering.
-- Watermarks: Gemini sparkle watermarks are automatically stripped (`alpha_48.b64`, 0% crop) during `fetch`.
+## What the engine draws itself
+Use native diagram nodes for devices, chips, servers, routers, databases, screens, network paths, arrows, waveforms, timelines, charts, signal paths and other geometric/technical objects. Editable primitives: rect, rounded_rect, ellipse, circle, line, arrow, polyline and text. Elements use local coordinates and optional start/duration; text reveals word by word.
+
+Use Flow only when a required subject needs bespoke organic artwork or detail unreasonable to build natively. Mark only that asset with "source": "flow".
 
 ## Install
-Python 3.10+, FFmpeg on PATH, `pip install -r requirements.txt`.
+Python 3.10+, FFmpeg and ffprobe on PATH:
+~~~bash
+pip install -r requirements.txt
+~~~
 
-## Use
-    python -m techtoon render projects/how_dns_works --draft      # works before any images exist
-    python -m techtoon fetch  projects/how_dns_works              # Google Flow via DeepX
-    python -m techtoon check  projects/how_dns_works              # story notes + image scores
-    python -m techtoon voice  projects/how_dns_works              # optional, pip install edge-tts
-    python -m techtoon storyboard projects/how_dns_works
-    python -m techtoon render projects/how_dns_works              # about 4 min per minute of video on 2 cores
+## Create and render
+~~~bash
+python -m techtoon new projects/<topic>
+python -m techtoon check projects/<topic>
+python -m techtoon storyboard projects/<topic>
+python -m techtoon render projects/<topic> --draft --jobs 1
+python -m techtoon render projects/<topic> --jobs 1
+~~~
 
-New topic: `python -m techtoon new projects/<name>`, or write `story.json` with TOPIC_PROMPT.md.
+## Optional Google Flow fallback
+~~~bash
+python -m techtoon prompts projects/<topic>
+python -m techtoon fetch projects/<topic> --only <asset_id>
+~~~
+The DeepX Chrome bridge is required only for explicitly marked Flow assets. Native diagram projects do not need Chrome, Google Flow, generated PNGs or the extension.
 
-## Images
-- `fetch` needs your DeepX Chrome extension and bridge (http://127.0.0.1:8792, or `--api-url`),
-  with Chrome open on Google Flow. The extension is not included.
-- `meta.style`: `iso3d` (default), `clay`, `glass`, `flat`, or your own sentence. One style is
-  applied to every image so they match.
-- It makes `--takes 2` versions of each image, scores them (resolution, sharpness, flat backdrop,
-  subject size and edges, cached duplicates) and keeps the best. The others stay in
-  `assets/_takes/`. The score is technical only, so look at the results yourself.
-- Redo one image: `fetch <project> --only resolver`.
-- Objects are generated on green and cut out with soft edges. For a green object set
-  `"key": "magenta"` on that asset.
-- Without the bridge: `prompts <project>`, then save images into `assets/` with the listed names.
-- Gemini sparkle watermarks in generated assets are stripped via `alpha_48.b64` when downloaded via `fetch`.
+## Narration and timing
+Each beat's say field is one spoken sentence. Provide beat audio in voice/<chapter>_<beat>.wav or use the voice command. Actual audio duration drives beat timing when available; otherwise duration is estimated from meta.wpm. Diagram element start/duration values are relative to the beat start. Keep each beat focused on one causal explanation.
 
-## Narration & Soundtrack
-`voice` defaults to Gemini TTS (`Charon` documentary voice, batched + `faster-whisper` silence-gap aligned; requires `GEMINI_API_KEY` in env or `.env`), with offline Kokoro (`--provider kokoro`) and `edge-tts` (`--provider edge`) fallbacks.
-Or record `voice/c1_00.mp3`, `c1_01.mp3`, ... (chapter id, beat number). `render` automatically mixes an `ambient` speech-ducked music bed (`music_gain: 0.05`), transition SFX, 2-pass `-14 LUFS` mastering, and optional `meta.outro_video` concatenation (`--outro`). Without audio the video is timed from `meta.wpm`.
+## Production defaults
+- 16:9, 1920x1080, 30 fps.
+- No burned-in captions unless explicitly enabled.
+- One render worker on Raspberry Pi 5 to begin; benchmark before increasing.
+- Use draft renders for iteration; inspect the complete final MP4 before upload.

@@ -19,3 +19,6 @@ description: Create a narrated YouTube technical explainer using TechToon native
    python -m techtoon render projects/<name> --jobs 1
    ~~~
    Verify 16:9 1920x1080 30fps output, full narration sync, no cut-off or overlapping objects, readable labels, clean transitions, correct audio and complete playback. Prepare thumbnail/title/description separately. Do not claim YouTube-ready until full audio-visual review is complete.
+
+8. **Word synchronization:** set `sync:true` on narration-matched diagram labels and run `python -m techtoon align projects/<name>`. Install faster-whisper for speech-derived word timestamps; without it, estimated timing is used.
+9. **Raspberry Pi scratch workspace:** when RAM permits, use `--work-dir /dev/shm/techtoon` to keep intermediate chapter renders and audio mixes off the microSD. Keep the final MP4 in the project's `out/` folder.

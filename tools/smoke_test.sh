@@ -80,3 +80,15 @@ video="$(find "$project/out" -maxdepth 1 -type f -name '*_draft.mp4' -print -qui
 test -n "$video" && test -s "$video"
 ffprobe -v error -show_entries format=duration:stream=codec_type,width,height,r_frame_rate -of default=noprint_wrappers=1 "$video"
 echo "Smoke test passed: $video"
+
+# Native-first TechToon smoke: must render without any Google Flow assets or Chrome bridge.
+techtoon_project="$(mktemp -d "${tmp_root%/}/techtoon-smoke.XXXXXX")"
+trap 'rm -rf "$project" "$techtoon_project"' EXIT
+python3 -m techtoon new "$techtoon_project"
+python3 -m techtoon check "$techtoon_project"
+python3 -m techtoon storyboard "$techtoon_project"
+python3 -m techtoon render "$techtoon_project" --draft --jobs 1
+techtoon_video="$(find "$techtoon_project/out" -maxdepth 1 -type f -name '*_draft.mp4' -print -quit)"
+test -n "$techtoon_video" && test -s "$techtoon_video"
+ffprobe -v error -show_entries format=duration:stream=codec_type,width,height,r_frame_rate -of default=noprint_wrappers=1 "$techtoon_video"
+echo "TechToon native-first smoke test passed: $techtoon_video"

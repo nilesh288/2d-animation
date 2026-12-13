@@ -92,129 +92,165 @@ def add(mix: np.ndarray, clip: np.ndarray, at: float, gain: float) -> None:
 
 
 def build(story: dict, tl: list, frame_counts: list[int], fps: float, out_wav, project=None) -> dict:
-    """Mix per-beat voice clips, O(N) speech-ducked ambient music bed, and chapter/beat SFX (low-RAM streaming)."""
+    """Mix narration, music and effects in bounded-memory blocks; never allocate a full-film PCM array."""
     meta = story.get("meta", {})
     total_dur = max(0.5, sum(frame_counts) / float(fps))
-    n_mix = int(total_dur * SR) + 1
-    mix = np.zeros((n_mix, 2), np.float32)
+    n_total = int(total_dur * SR) + 1
+    block_seconds = max(1, min(30, int(os.environ.get("TECHTOON_AUDIO_BLOCK_SECONDS", "10"))))
+    block_samples = block_seconds * SR
 
-    has_voice = False
+    voice_entries = []
     offset = 0.0
+    has_voice = False
     for (spans, _), frames in zip(tl, frame_counts):
-        for start, _end, audio_p in spans:
-            if audio_p and Path(audio_p).is_file():
-                clip = decode(audio_p)
-                add(mix, clip, offset + start, 1.0)
+        for start, end, audio_path in spans:
+            if audio_path and Path(audio_path).is_file():
+                a = int((offset + start) * SR)
+                b = min(n_total, a + max(1, int((end - start) * SR)))
+                voice_entries.append((a, b, Path(audio_path)))
                 has_voice = True
         offset += frames / float(fps)
-
-    # Compute compact 100 Hz speech envelope (~300 KB) before adding music/SFX so ducking uses negligible RAM
-    env_hop = SR // 100  # 480 samples = 10 ms
-    if has_voice:
-        n_bins = n_mix // env_hop
-        if n_bins > 0:
-            amp_bin = np.abs(mix[:n_bins * env_hop]).mean(axis=1).reshape(n_bins, env_hop).mean(axis=1)
-            win_bins = max(1, (SR // 3) // env_hop)
-            kernel = np.ones(win_bins, dtype=np.float32) / float(win_bins)
-            speech_env = np.convolve(amp_bin.astype(np.float32), kernel, mode="same")
-        else:
-            speech_env = np.zeros(1, dtype=np.float32)
-    else:
-        speech_env = None
 
     music = meta.get("music", "ambient" if has_voice else None)
     if music in (None, False, "", "none", "off"):
         music = None
-    if music:
-        base_gain = np.float32(meta.get("music_gain", 0.05))
-        fade_n = float(SR * 1.5)
-        if music == "ambient":
-            # Synthesize ambient pad in 8-second chunks (~3 MB temp RAM instead of multi-GB float64 buffers)
-            chords = [
-                (110.0, 164.81, 220.0, 277.18),
-                (87.31, 130.81, 220.0, 261.63),
-                (98.0, 146.83, 196.0, 246.94),
-            ]
-            step = 8.0
-            norm_est = np.float32(1.0 / 1.35)
-            for i in range(int(total_dur // step) + 1):
-                a = int(max(0.0, i * step - 1.0) * SR)
-                b = min(n_mix, int(min(total_dur, (i + 1) * step + 1.0) * SR))
-                if b <= a:
-                    continue
-                tt = np.arange(a, b, dtype=np.float32) / SR
-                env = np.maximum(np.float32(0.0), np.sin(np.linspace(0.0, np.pi, b - a, dtype=np.float32))) ** np.float32(0.8)
-                chunk = np.zeros((b - a, 2), dtype=np.float32)
-                for k, f in enumerate(chords[i % 3]):
-                    sc = np.float32(1.0 / (3 + k)) * norm_est
-                    for ch_i, det in enumerate((0.997, 1.003)):
-                        chunk[:, ch_i] += np.sin(np.float32(2.0 * np.pi * f * det) * tt + k) * env * sc
-                idx = np.arange(a, b, dtype=np.float32)
-                fade = np.minimum(1.0, np.minimum(idx, float(n_mix - 1) - idx) / fade_n).astype(np.float32)
-                gain = np.full(b - a, base_gain, dtype=np.float32) * fade
-                if speech_env is not None:
-                    bins = np.clip(np.arange(a, b) // env_hop, 0, len(speech_env) - 1)
-                    gain *= np.float32(1.0) - np.float32(0.65) * np.clip(speech_env[bins] / np.float32(0.04), 0.0, 1.0)
-                mix[a:b] += chunk * gain[:, None]
-        else:
-            mpath = Path(music)
-            if not mpath.is_file() and project is not None:
-                mpath = Path(project) / str(music)
-            m = decode(mpath)
-            m_len = max(1, len(m))
-            blk = SR * 10
-            for a in range(0, n_mix, blk):
-                b = min(n_mix, a + blk)
-                pos = np.arange(a, b) % m_len
-                chunk = m[pos]
-                idx = np.arange(a, b, dtype=np.float32)
-                fade = np.minimum(1.0, np.minimum(idx, float(n_mix - 1) - idx) / fade_n).astype(np.float32)
-                gain = np.full(b - a, base_gain, dtype=np.float32) * fade
-                if speech_env is not None:
-                    bins = np.clip(np.arange(a, b) // env_hop, 0, len(speech_env) - 1)
-                    gain *= np.float32(1.0) - np.float32(0.65) * np.clip(speech_env[bins] / np.float32(0.04), 0.0, 1.0)
-                mix[a:b] += chunk * gain[:, None]
+    base_gain = np.float32(meta.get("music_gain", 0.05))
+    music_clip = None
+    if music and music != "ambient":
+        music_path = Path(music)
+        if not music_path.is_file() and project is not None:
+            music_path = Path(project) / str(music)
+        if not music_path.is_file():
+            raise FileNotFoundError(f"Music file not found: {music_path}")
+        music_clip = decode(music_path)
 
     sfx_enabled = meta.get("sfx", True) is not False and os.environ.get("TECHTOON_MUTE_SFX") != "1"
+    sfx_events = []
     if sfx_enabled:
         offset = 0.0
-        for idx, (ch, (spans, _), frames) in enumerate(zip(story["chapters"], tl, frame_counts)):
-            if idx > 0:
-                if ch.get("transition", "auto") != "cut":
-                    add(mix, whoosh(idx), offset, 0.10)
-                add(mix, boom(), offset, 0.14)
-            for beat, (b_start, b_end, _) in zip(ch.get("beats", []), spans):
+        for chapter_index, (chapter, (spans, _), frames) in enumerate(zip(story["chapters"], tl, frame_counts)):
+            if chapter_index > 0:
+                if chapter.get("transition", "auto") != "cut":
+                    sfx_events.append((int(offset * SR), whoosh(chapter_index).astype(np.float32), 0.10))
+                sfx_events.append((int(offset * SR), boom().astype(np.float32), 0.14))
+            for beat, (beat_start, beat_end, _audio_path) in zip(chapter.get("beats", []), spans):
                 if beat.get("sound", True) is False:
                     continue
-                acts = beat.get("do", [])
-                step_dt = min(0.55, (b_end - b_start) * 0.55 / max(1, len(acts)))
+                actions = beat.get("do", [])
+                step_dt = min(0.55, (beat_end - beat_start) * 0.55 / max(1, len(actions)))
                 did_blip = False
                 did_tick = False
-                for k, act in enumerate(acts):
-                    at = offset + b_start + (act["pos"] * (b_end - b_start) if "pos" in act else act.get("delay", k * step_dt))
-                    if not did_blip and ("show" in act or "send" in act):
-                        add(mix, blip(), at, 0.032)
+                for action_index, action in enumerate(actions):
+                    at = offset + beat_start + (
+                        action["pos"] * (beat_end - beat_start)
+                        if "pos" in action else action.get("delay", action_index * step_dt)
+                    )
+                    if not did_blip and ("show" in action or "send" in action):
+                        sfx_events.append((int(at * SR), blip().astype(np.float32), 0.032))
                         did_blip = True
-                    elif not did_tick and ("highlight" in act or "spotlight" in act):
-                        add(mix, tick_sfx(), at, 0.022)
+                    elif not did_tick and ("highlight" in action or "spotlight" in action):
+                        sfx_events.append((int(at * SR), tick_sfx().astype(np.float32), 0.022))
                         did_tick = True
             offset += frames / float(fps)
 
-    out_p = Path(out_wav)
-    out_p.parent.mkdir(parents=True, exist_ok=True)
-    blk = SR * 10
-    with wave.open(str(out_p), "wb") as wf:
-        wf.setnchannels(2)
-        wf.setsampwidth(2)
-        wf.setframerate(SR)
-        for a in range(0, n_mix, blk):
-            b = min(n_mix, a + blk)
-            seg = np.tanh(mix[a:b] * np.float32(1.04)) / np.float32(1.04)
-            seg = np.clip(np.nan_to_num(seg, nan=0.0), -1.0, 1.0)
-            wf.writeframes((seg * 32767.0).astype(np.int16).tobytes())
+    out_path = Path(out_wav)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    voice_cache = {}
+    env_hop = SR // 100
+    chords = (
+        (110.0, 164.81, 220.0, 277.18),
+        (87.31, 130.81, 220.0, 261.63),
+        (98.0, 146.83, 196.0, 246.94),
+    )
+    fade_samples = int(SR * 1.5)
+
+    with wave.open(str(out_path), "wb") as wav:
+        wav.setnchannels(2)
+        wav.setsampwidth(2)
+        wav.setframerate(SR)
+        for block_start in range(0, n_total, block_samples):
+            block_end = min(n_total, block_start + block_samples)
+            count = block_end - block_start
+            mix = np.zeros((count, 2), dtype=np.float32)
+
+            # Add only voice clips overlapping this block. Keep just active decoded clips in memory.
+            for clip_start, clip_end, path in voice_entries:
+                if clip_end <= block_start or clip_start >= block_end:
+                    continue
+                key = str(path)
+                clip = voice_cache.get(key)
+                if clip is None:
+                    clip = decode(path)
+                    voice_cache[key] = clip
+                src_start = max(0, block_start - clip_start)
+                dst_start = max(0, clip_start - block_start)
+                length = min(len(clip) - src_start, count - dst_start, clip_end - max(block_start, clip_start))
+                if length > 0:
+                    mix[dst_start:dst_start + length] += clip[src_start:src_start + length]
+            for clip_start, clip_end, path in voice_entries:
+                if clip_end <= block_end:
+                    voice_cache.pop(str(path), None)
+
+            # Compact 100 Hz speech envelope drives music ducking within this block.
+            trim = (count // env_hop) * env_hop
+            if has_voice and trim:
+                samples = np.abs(mix[:trim]).reshape(-1, env_hop, 2).mean(axis=(1, 2))
+                kernel = np.ones(33, dtype=np.float32) / 33.0
+                speech_env = np.convolve(samples.astype(np.float32), kernel, mode="same")
+                sample_bins = np.minimum(np.arange(count) // env_hop, len(speech_env) - 1)
+                duck = np.float32(1.0) - np.float32(0.65) * np.clip(
+                    speech_env[sample_bins] / np.float32(0.04), 0.0, 1.0
+                )
+            else:
+                duck = np.ones(count, dtype=np.float32)
+
+            if music:
+                if music == "ambient":
+                    music_chunk = np.zeros((count, 2), dtype=np.float32)
+                    first_chord = max(0, int((block_start / SR) // 8) - 1)
+                    last_chord = int((block_end / SR) // 8) + 1
+                    for chord_index in range(first_chord, last_chord + 1):
+                        seg_a = max(block_start, int(max(0.0, chord_index * 8.0 - 1.0) * SR))
+                        seg_b = min(block_end, int(min(total_dur, (chord_index + 1) * 8.0 + 1.0) * SR))
+                        if seg_b <= seg_a:
+                            continue
+                        local_a, local_b = seg_a - block_start, seg_b - block_start
+                        tt = np.arange(seg_a, seg_b, dtype=np.float32) / SR
+                        env = np.maximum(
+                            np.float32(0.0),
+                            np.sin(np.linspace(0.0, np.pi, seg_b - seg_a, dtype=np.float32)),
+                        ) ** np.float32(0.8)
+                        for note_index, frequency in enumerate(chords[chord_index % len(chords)]):
+                            scale = np.float32(1.0 / (3 + note_index) / 1.35)
+                            for channel, detune in enumerate((0.997, 1.003)):
+                                music_chunk[local_a:local_b, channel] += (
+                                    np.sin(np.float32(2.0 * np.pi * frequency * detune) * tt + note_index)
+                                    * env * scale
+                                )
+                else:
+                    indices = np.arange(block_start, block_end) % max(1, len(music_clip))
+                    music_chunk = music_clip[indices]
+                indices = np.arange(block_start, block_end, dtype=np.float32)
+                fade = np.minimum(1.0, np.minimum(indices, float(n_total - 1) - indices) / max(1.0, fade_samples))
+                gain = np.float32(base_gain) * fade * duck
+                mix += music_chunk * gain[:, None]
+
+            # Effects are short and are added only to the block they overlap.
+            for effect_start, effect, gain in sfx_events:
+                effect_end = effect_start + len(effect)
+                if effect_end <= block_start or effect_start >= block_end:
+                    continue
+                src_start = max(0, block_start - effect_start)
+                dst_start = max(0, effect_start - block_start)
+                length = min(len(effect) - src_start, count - dst_start)
+                if length > 0:
+                    mix[dst_start:dst_start + length] += effect[src_start:src_start + length] * np.float32(gain)
+
+            mix = np.tanh(mix * np.float32(1.04)) / np.float32(1.04)
+            mix = np.clip(np.nan_to_num(mix, nan=0.0), -1.0, 1.0)
+            wav.writeframes((mix * 32767.0).astype(np.int16).tobytes())
 
     return {"has_voice": has_voice, "has_music": bool(music), "has_audio": has_voice or bool(music) or sfx_enabled}
-
 
 def measure_loudnorm(mix_wav) -> dict | None:
     """Measure pass-1 loudnorm stats on finite mix WAV for 2-pass linear -14 LUFS mastering."""

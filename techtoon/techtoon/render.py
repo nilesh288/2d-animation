@@ -44,6 +44,10 @@ class Chapter:
         self.spec, self.spans, self.length = spec, spans, length
         self.f, self.theme, self.meta = factory, theme, meta
         self.nodes = {n["id"]: n for n in spec.get("nodes", [])}
+        self.word_cues = [
+            voice.read_alignment(factory.dir.parent, spec["id"], index)
+            for index, _beat in enumerate(spec.get("beats", []))
+        ]
         self.shows, self.hides, self.sends, self.spots, self.marks = {}, {}, [], [], []
         picker = M.Picker()
         self.enter, self.runs, extra_cams = {}, {}, []
@@ -322,6 +326,18 @@ class Chapter:
         canvas = self.backdrop(t, size, bg, cx, cy, zoom)
         chips = self.draw_lines(canvas, t, project)
 
+        active_beat = None
+        for beat_index, (beat_start, beat_end, _audio) in enumerate(self.spans):
+            if beat_start <= t <= beat_end:
+                active_beat = beat_index
+                break
+        if active_beat is None:
+            earlier = [i for i, (beat_start, _beat_end, _audio) in enumerate(self.spans) if beat_start <= t]
+            active_beat = earlier[-1] if earlier else 0
+        speech_start = self.spans[active_beat][0] if self.spans else 0.0
+        speech_words = self.word_cues[active_beat] if active_beat < len(self.word_cues) else []
+        speech_time = max(0.0, t - speech_start)
+
         for nid, node in self.nodes.items():
             kind = node["type"]
             if kind in ("link", "headline"):
@@ -335,7 +351,7 @@ class Chapter:
             back = self.focus_level(nid, t)
             alpha = m["alpha"] * fade * (1 - 0.6 * back)
             if kind == "diagram":
-                sprite = self.f.diagram(node, age)
+                sprite = self.f.diagram(node, age, speech_words=speech_words, speech_time=speech_time)
             elif kind == "image":
                 sprite = self.f.image(node["asset"], node.get("size", 360))
             elif kind == "card":
@@ -504,8 +520,20 @@ class Video:
         return img
 
 
+def _prepare_word_sync(project, story):
+    needs_sync = any(
+        element.get("type") == "text" and element.get("sync")
+        for chapter in story.get("chapters", [])
+        for node in chapter.get("nodes", []) if node.get("type") == "diagram"
+        for element in node.get("elements", [])
+    )
+    if needs_sync:
+        voice.ensure_word_alignments(project, story)
+
+
 def storyboard(project, story):
     """A contact sheet: one frame near the end of every beat."""
+    _prepare_word_sync(project, story)
     v = Video(project, story, (640, 360))
     shots = [(ch.spec["id"], i, v.frame(n, max(a, b - 0.1)))
              for n, ch in enumerate(v.chapters) for i, (a, b, _) in enumerate(ch.spans)]
@@ -537,10 +565,16 @@ def _chapter_hash(ch, spans, size, fps, crf, meta, project=None, previous_hash=N
                 assets[aid] = digest
             else:
                 assets[aid] = "missing"
-    key = ["techtoon-render-v2", ch.spec,
+    alignments = {}
+    if project is not None:
+        for index, _beat in enumerate(ch.spec.get("beats", [])):
+            path = Path(project) / "voice" / f"{ch.spec['id']}_{index:02d}.words.json"
+            if path.is_file():
+                alignments[index] = hashlib.sha256(path.read_bytes()).hexdigest()
+    key = ["techtoon-render-v3", ch.spec,
            [(round(a, 4), round(b, 4), str(p) if p else None) for a, b, p in spans],
-           list(size), int(fps), int(crf), assets, previous_hash,
-           {k: meta.get(k) for k in ("theme", "captions", "progress_bar", "grid", "font", "steps")}]
+           list(size), int(fps), int(crf), assets, alignments, previous_hash,
+           {k: meta.get(k) for k in ("theme", "captions", "progress_bar", "grid", "font", "steps", "topic_badge", "title")}]
     h.update(json.dumps(key, sort_keys=True, default=str).encode("utf-8"))
     return h.hexdigest()
 
@@ -599,7 +633,41 @@ def append_clip(main, clip, out, fps, size):
     subprocess.run(cmd, check=True)
 
 
-def render(project, story, draft=False, only=None, jobs=None, crf=20, size=None, fps=None, force=False, outro_video=None):
+def verify_youtube_output(path, size, fps, expect_audio=True):
+    """Fail the render if the encoded MP4 does not match the requested delivery profile."""
+    from fractions import Fraction
+
+    path = Path(path)
+    if not path.is_file() or path.stat().st_size < 1000:
+        raise RuntimeError(f"Render output is missing or unexpectedly small: {path}")
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries",
+         "format=duration:stream=codec_type,codec_name,width,height,r_frame_rate",
+         "-of", "json", str(path)],
+        capture_output=True, text=True, check=True,
+    )
+    payload = json.loads(probe.stdout)
+    streams = payload.get("streams", [])
+    video = next((item for item in streams if item.get("codec_type") == "video"), None)
+    audio_stream = next((item for item in streams if item.get("codec_type") == "audio"), None)
+    if video is None:
+        raise RuntimeError("Final MP4 has no video stream")
+    actual_fps = float(Fraction(video.get("r_frame_rate", "0/1")))
+    if (int(video.get("width", 0)), int(video.get("height", 0))) != tuple(size):
+        raise RuntimeError(f"Encoded resolution mismatch: expected {size}, got {(video.get('width'), video.get('height'))}")
+    if abs(actual_fps - float(fps)) > 0.01:
+        raise RuntimeError(f"Encoded frame-rate mismatch: expected {fps}, got {actual_fps}")
+    if video.get("codec_name") != "h264":
+        raise RuntimeError(f"Expected H.264 video, got {video.get('codec_name')}")
+    if expect_audio and (audio_stream is None or audio_stream.get("codec_name") != "aac"):
+        raise RuntimeError("Expected an AAC audio stream in the final MP4")
+    return {"resolution": f"{size[0]}x{size[1]}", "fps": actual_fps,
+            "video_codec": video.get("codec_name"),
+            "audio_codec": audio_stream.get("codec_name") if audio_stream else None,
+            "duration": float(payload.get("format", {}).get("duration", 0.0))}
+
+
+def render(project, story, draft=False, only=None, jobs=None, crf=20, size=None, fps=None, force=False, outro_video=None, work_dir=None):
     meta = story.get("meta", {})
     fps = fps or (15 if draft else int(meta.get("fps", 30)))
     if size is None:
@@ -607,24 +675,31 @@ def render(project, story, draft=False, only=None, jobs=None, crf=20, size=None,
             size = tuple(int(x) for x in meta["resolution"])
         else:
             size = (960, 540) if draft else (W, H)
+    _prepare_word_sync(project, story)
     v = Video(project, story, size)
     out = Path(project) / "out"
-    parts_dir = out / ("parts_draft" if draft else f"parts_{size[0]}x{size[1]}")
+    scratch_root = Path(work_dir).expanduser().resolve() if work_dir else out
+    parts_dir = scratch_root / Path(project).resolve().name / ("parts_draft" if draft else f"parts_{size[0]}x{size[1]}")
     parts_dir.mkdir(parents=True, exist_ok=True)
     parts, counts, todo = [], [], []
     previous_hash = None
+    selected_index = next((i for i, ch in enumerate(v.chapters) if ch.spec["id"] == only), None) if only else None
+    if only and selected_index is None:
+        raise SystemExit(f"Unknown chapter id for --chapter: {only}")
     for idx, ch in enumerate(v.chapters):
         cid = ch.spec["id"]
         part = parts_dir / f"{cid}.mp4"
         parts.append(part)
         counts.append(round(ch.length * fps))
-        if only and cid != only:
-            if not part.is_file():
-                raise SystemExit(f"--chapter needs the others rendered first ({part.name} is missing)")
-            continue
         ch_hash = _chapter_hash(ch, v.tl[idx][0], size, fps, crf, meta, project=project, previous_hash=previous_hash)
         previous_hash = ch_hash
         hp = part.with_name(part.name + ".hash")
+        if only and idx < selected_index:
+            if not part.is_file():
+                raise SystemExit(f"--chapter needs preceding chapters rendered first ({part.name} is missing)")
+            if not hp.is_file() or hp.read_text(encoding="utf-8").strip() != ch_hash:
+                raise SystemExit(f"Previous chapter {cid} is stale; render preceding chapters before --chapter {only}.")
+            continue
         if not force and part.is_file() and part.stat().st_size > 1000 and hp.is_file() and hp.read_text(encoding="utf-8").strip() == ch_hash:
             print(f"chapter {cid}: cached", flush=True)
             continue
@@ -667,6 +742,10 @@ def render(project, story, draft=False, only=None, jobs=None, crf=20, size=None,
         cmd += ["-c:v", "copy"]
     cmd += ["-movflags", "+faststart", str(target)]
     subprocess.run(cmd, check=True)
+    final_path = out / name
     if outro_path:
-        append_clip(target, outro_path, out / name, fps, size)
-    return out / name, factory
+        append_clip(target, outro_path, final_path, fps, size)
+    qa = verify_youtube_output(final_path, size, fps, expect_audio=audio_info["has_audio"])
+    print(f"output QA: {qa['resolution']} @ {qa['fps']:.2f} fps, {qa['video_codec']}, "
+          f"audio={qa['audio_codec'] or 'none'}, {qa['duration']:.2f}s", flush=True)
+    return final_path, factory

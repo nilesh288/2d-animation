@@ -24,12 +24,15 @@ STARTER = {
         "nodes": [{"id": "title", "type": "headline", "text": "My Topic"},
                   {"id": "core", "type": "diagram", "at": [960, 570], "width": 900, "height": 500,
                    "elements": [
-                       {"type": "rounded_rect", "x": 270, "y": 130, "w": 360, "h": 150, "fill": "panel", "stroke": "accent", "start": 0.1},
-                       {"type": "text", "x": 450, "y": 190, "text": "Native 2D object", "anchor": "mm", "font_size": 34, "start": 0.4},
-                       {"type": "arrow", "points": [[450, 300], [450, 390]], "stroke": "accent2", "start": 1.0},
-                       {"type": "text", "x": 450, "y": 420, "text": "Drawn and animated by TechToon", "anchor": "mm", "font_size": 25, "start": 1.3}
+                       {"type": "symbol", "name": "cpu", "x": 315, "y": 90, "w": 270, "h": 270,
+                        "stroke": "accent", "fill": "panel", "start": 0.0, "duration": 0.8},
+                       {"type": "text", "x": 450, "y": 400, "text": "Processor executes instructions", "anchor": "mm",
+                        "font_size": 32, "sync": true, "start": 0.1, "word_delay": 0.16},
+                       {"type": "arrow", "points": [[450, 265], [450, 330]], "stroke": "accent2",
+                        "start": 0.8, "duration": 0.5}
                    ]}],
-        "beats": [{"say": "Here is the idea we will explore today.", "camera": {"focus": ["core"], "max_zoom": 1.1},
+        "beats": [{"say": "This processor executes instructions and coordinates the entire system.",
+                   "camera": {"focus": ["core"], "max_zoom": 1.1},
                    "do": [{"show": "title"}, {"show": "core"}]}],
     }],
 }
@@ -38,7 +41,7 @@ STARTER = {
 def main():
     ap = argparse.ArgumentParser(prog="techtoon", description="Cinematic 2D tech explainers")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, helptext in [("new", "create a project"), ("check", "validate story and images"),
+    for name, helptext in [("new", "create a project"), ("check", "validate story and images"), ("align", "create narration word timestamps"),
                            ("prompts", "write prompts.md"), ("fetch", "generate images via DeepX"),
                            ("voice", "create narration (Gemini Charon primary, or Kokoro/edge fallback)"),
                            ("storyboard", "preview sheet"), ("render", "make the MP4")]:
@@ -51,7 +54,7 @@ def main():
             p.add_argument("--delay", type=float, default=5.0)
             p.add_argument("--takes", type=int, default=2, help="versions per image; the best is kept")
             p.add_argument("--only", help="regenerate just this asset id")
-        if name in ("fetch", "voice", "render"):
+        if name in ("fetch", "voice", "render", "align"):
             p.add_argument("--force", action="store_true")
         if name == "voice":
             p.add_argument("--provider", choices=["gemini", "kokoro", "edge"], default="gemini")
@@ -67,6 +70,7 @@ def main():
             p.add_argument("--jobs", type=int, default=1, help="chapters rendered in parallel (default: 1; benchmark before increasing)")
             p.add_argument("--crf", type=int, default=20, help="quality, lower is better and larger")
             p.add_argument("--outro", default=None, help="optional outro MP4 path (overrides meta.outro_video)")
+            p.add_argument("--work-dir", default=None, help="temporary render/audio workspace (e.g. /dev/shm/techtoon on Raspberry Pi)")
     a = ap.parse_args()
     project = Path(a.project)
 
@@ -99,6 +103,8 @@ def main():
                 print(f"  image {job['file']}: score {points:.0f} {'; '.join(problems)}")
         for name, r0, r1 in voice.audit_edges(project, story):
             print(f"  voice edge warning {name}: start_rms={r0:.4f}, end_rms={r1:.4f}")
+    elif a.cmd == "align":
+        voice.ensure_word_alignments(project, story, force=a.force)
     elif a.cmd == "prompts":
         print("Wrote", flow.export_prompts(project, story))
     elif a.cmd == "fetch":
@@ -116,7 +122,8 @@ def main():
         else:
             size = tuple(int(x) for x in a.res.lower().split("x")) if a.res else None
             path, factory = render.render(
-                project, story, a.draft, a.chapter, a.jobs, a.crf, size=size, fps=a.fps, force=a.force, outro_video=a.outro
+                project, story, a.draft, a.chapter, a.jobs, a.crf, size=size, fps=a.fps, force=a.force,
+                outro_video=a.outro, work_dir=a.work_dir
             )
         print("Wrote", path)
         if factory.missing:

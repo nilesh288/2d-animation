@@ -189,6 +189,13 @@ def fetch(project, story, api=API, model=MODEL, force=False, delay=5.0, download
             results.append((points, k, path, problems))
             print(f"[{n}/{len(todo)}] {job['id']} take {k}: score {points:.0f} {'; '.join(problems)}")
             time.sleep(delay)
-        points, k, path, problems = max(results)
+        points, k, path, problems = max(results, key=lambda item: item[0])
+        minimum_score = int(os.environ.get("TECHTOON_FLOW_MIN_SCORE", "55"))
+        if points < minimum_score:
+            print(f"    rejected all takes: best score {points:.0f} is below acceptance threshold {minimum_score}; "
+                  f"existing approved asset was left untouched")
+            continue
+        assets.mkdir(parents=True, exist_ok=True)
         shutil.copy(path, assets / job["file"])
-        print(f"    kept take {k}" + (f"  CHECK THIS ONE: {'; '.join(problems)}" if problems else ""))
+        print(f"    accepted take {k} (score {points:.0f})" +
+              (f"  review: {'; '.join(problems)}" if problems else ""))

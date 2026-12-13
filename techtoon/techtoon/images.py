@@ -52,8 +52,11 @@ def _trim(rgba):
 
 
 def score(path, kind):
-    """(0-100, list of problems)."""
-    im = Image.open(path).convert("RGB")
+    """Score image quality and validate cutout alpha regardless of original PNG mode."""
+    with Image.open(path) as source:
+        original_mode = source.mode
+        im = source.convert("RGB")
+        rgba_source = source.convert("RGBA")
     a = np.array(im, np.float32)
     problems, total = [], 100.0
     need = 1280 if kind == "plate" else 700
@@ -65,22 +68,33 @@ def score(path, kind):
     if sharp < 25:
         problems.append("looks soft or empty")
         total -= 15
-    total += min(sharp, 600) / 60                                   # tie-breaker between takes
-    if kind != "plate" and Image.open(path).mode != "RGBA":
-        edge = _border(a)
-        spread = float(np.mean(np.linalg.norm(edge - np.median(edge, axis=0), axis=1)))
-        if spread > 14:
-            problems.append("backdrop is not flat (cutout will be dirty)")
-            total -= 40
-        alpha = np.array(matte(im).getchannel("A"))
-        cover = (alpha > 128).sum() / (im.size[0] * im.size[1])
+    total += min(sharp, 600) / 60
+
+    if kind != "plate":
+        source_alpha = np.asarray(rgba_source.getchannel("A"))
+        # Trust alpha only when it contains real transparency; otherwise evaluate the keyed matte.
+        if source_alpha.min() < 250:
+            alpha = source_alpha
+        else:
+            alpha = np.asarray(matte(im).getchannel("A"))
+        cover = float((alpha > 128).sum()) / float(im.size[0] * im.size[1])
         if cover < 0.07:
             problems.append("subject too small or removed with the backdrop")
             total -= 35
         if cover > 0.82:
-            problems.append("backdrop not removed")
+            problems.append("background was not removed or subject fills almost the entire frame")
             total -= 40
-        if alpha.shape[1] >= im.size[0] - 2 or alpha.shape[0] >= im.size[1] - 2:
+        ys, xs = np.where(alpha > 128)
+        if len(xs) == 0:
+            problems.append("no visible subject remains after background removal")
+            total -= 50
+        elif xs.min() <= 1 or ys.min() <= 1 or xs.max() >= im.size[0] - 2 or ys.max() >= im.size[1] - 2:
             problems.append("subject touches the frame edge")
             total -= 20
-    return max(0.0, total), problems
+        if original_mode not in ("RGBA", "LA", "PA"):
+            edge = _border(a)
+            spread = float(np.mean(np.linalg.norm(edge - np.median(edge, axis=0), axis=1)))
+            if spread > 14:
+                problems.append("backdrop is not flat (cutout may be dirty)")
+                total -= 40
+    return max(0.0, min(100.0, total)), problems

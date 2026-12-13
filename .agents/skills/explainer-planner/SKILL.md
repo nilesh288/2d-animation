@@ -38,3 +38,8 @@ python -m techtoon render projects/<name> --draft --jobs 1
 Inspect the storyboard, fix visual problems, then render the final 1920x1080 30fps MP4 with one worker on Raspberry Pi 5 initially. Watch the complete final video and verify audio, timing, legibility, continuity and encoding before calling it YouTube-ready.
 
 Do not claim YouTube readiness based only on a successful render command.
+
+## Native technical object catalogue and synchronized labels
+Prefer `symbol` elements inside `diagram` nodes for supported objects such as CPU, GPU, chip, server, router, monitor, laptop, smartphone, satellite, database, cloud, globe, battery, speaker, microphone, camera, gear, motor, engine, car, antenna, Wi-Fi, fan, packet and waveform. Use geometry for custom objects or parts that need precise mechanism detail.
+
+For labels that should appear exactly as the spoken words are heard, set `"sync": true` on the text element and run `python -m techtoon align projects/<name>`. Word timestamps use faster-whisper when installed; otherwise the tool writes estimated timings and reports that they are estimated. Do not claim estimates are forced-aligned.

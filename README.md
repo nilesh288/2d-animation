@@ -35,3 +35,6 @@ python -m techtoon render projects/my_topic --jobs 1
 Optional Flow fallback: add an asset with "source": "flow", then run python -m techtoon fetch projects/my_topic. Native assets are skipped by fetch.
 
 See techtoon/TOPIC_PROMPT.md for the storyboard authoring contract and techtoon/README.md for production workflow. A final MP4 is not production-ready until the full video, narration sync and visual continuity have been reviewed.
+
+
+On Raspberry Pi, optional intermediate workspace: `python -m techtoon render projects/<topic> --jobs 1 --work-dir /dev/shm/techtoon`. This keeps temporary chapter files and the audio mix off the microSD; check available `/dev/shm` capacity first. The final MP4 remains in `projects/<topic>/out/`.

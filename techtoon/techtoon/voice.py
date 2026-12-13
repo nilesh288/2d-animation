@@ -149,6 +149,144 @@ _NUM_WORDS = {
 def _tok(s: str) -> list[str]:
     return [_NUM_WORDS.get(t, t) for t in re.findall(r"[a-z0-9']+", str(s).lower().replace("\u2019", "'"))]
 
+def alignment_path(project, chapter_id, beat_index):
+    return Path(project) / "voice" / (stem(chapter_id, beat_index) + ".words.json")
+
+
+def read_alignment(project, chapter_id, beat_index):
+    path = alignment_path(project, chapter_id, beat_index)
+    if not path.is_file():
+        return []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload.get("words", []) if isinstance(payload, dict) else []
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def _estimated_word_spans(text, seconds):
+    """Deterministic word timing fallback when a word aligner is not installed."""
+    raw_words = re.findall(r"[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)?", text)
+    if not raw_words:
+        return []
+    weights = [max(1, len(re.sub(r"[^A-Za-z0-9]", "", word))) for word in raw_words]
+    pauses = [0.10 if re.search(r"[.!?;:,]$", word) else 0.0 for word in raw_words]
+    seconds = max(0.05, float(seconds))
+    pause_total = sum(pauses)
+    if pause_total > seconds * 0.12 and pause_total > 0:
+        scale = seconds * 0.12 / pause_total
+        pauses = [value * scale for value in pauses]
+    available = max(0.01, seconds - sum(pauses))
+    total = float(sum(weights)) or 1.0
+    cursor = 0.0
+    result = []
+    for word, weight, pause in zip(raw_words, weights, pauses):
+        span = available * weight / total
+        result.append({"word": word, "start": round(cursor, 4), "end": round(min(seconds, cursor + span), 4)})
+        cursor += span + pause
+    return result
+
+
+def ensure_word_alignments(project, story, force=False):
+    """Create per-beat word timestamps with faster-whisper, or deterministic estimates as fallback."""
+    import difflib
+
+    pending = []
+    for chapter in story.get("chapters", []):
+        for index, beat in enumerate(chapter.get("beats", [])):
+            audio_path = find(project, chapter["id"], index)
+            if not audio_path:
+                continue
+            target = alignment_path(project, chapter["id"], index)
+            if target.is_file() and not force and target.stat().st_mtime >= audio_path.stat().st_mtime:
+                continue
+            pending.append((chapter, index, beat, audio_path, target))
+    if not pending:
+        return 0
+
+    model = None
+    try:
+        from faster_whisper import WhisperModel
+        model = WhisperModel(
+            os.environ.get("TECHTOON_WHISPER_MODEL", "base.en"),
+            device=os.environ.get("TECHTOON_WHISPER_DEVICE", "cpu"),
+            compute_type=os.environ.get("TECHTOON_WHISPER_COMPUTE", "int8"),
+        )
+    except Exception as exc:
+        print(f"word aligner unavailable; using estimated timing: {str(exc)[:140]}", flush=True)
+
+    created = 0
+    for chapter, index, beat, audio_path, target in pending:
+            try:
+                seconds = duration(audio_path)
+            except Exception:
+                continue
+            script_words = re.findall(r"[A-Za-z0-9]+(?:['’][A-Za-z0-9]+)?", beat.get("say", ""))
+            aligned = None
+            method = "estimated"
+            if model is not None and script_words:
+                try:
+                    segments, _ = model.transcribe(str(audio_path), word_timestamps=True, language="en")
+                    heard, spans = [], []
+                    for segment in segments:
+                        for item in segment.words or []:
+                            parts = _tok(item.word)
+                            if not parts:
+                                continue
+                            duration_per = (float(item.end) - float(item.start)) / len(parts)
+                            for part_index, part in enumerate(parts):
+                                heard.append(part)
+                                spans.append((float(item.start) + part_index * duration_per,
+                                              float(item.start) + (part_index + 1) * duration_per))
+                    wanted = [_tok(word)[0] if _tok(word) else "" for word in script_words]
+                    mapped = [None] * len(wanted)
+                    matcher = difflib.SequenceMatcher(None, wanted, heard, autojunk=False)
+                    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+                        if tag == "equal":
+                            for offset in range(i2 - i1):
+                                mapped[i1 + offset] = spans[j1 + offset]
+                        elif tag == "replace" and i2 > i1 and j2 > j1 and (i2-i1) <= 3 and (j2-j1) <= 3:
+                            left, right = spans[j1][0], spans[j2-1][1]
+                            weights = [max(1, len(wanted[k])) for k in range(i1, i2)]
+                            total = float(sum(weights))
+                            cursor = left
+                            for k, weight in zip(range(i1, i2), weights):
+                                end = cursor + (right-left) * weight / total
+                                mapped[k] = (cursor, end)
+                                cursor = end
+                    coverage = sum(span is not None for span in mapped) / max(1, len(mapped))
+                    if coverage >= 0.55:
+                        for i, span in enumerate(mapped):
+                            if span is not None:
+                                continue
+                            prev = next((mapped[j][1] for j in range(i-1, -1, -1) if mapped[j] is not None), 0.0)
+                            nxt = next((mapped[j][0] for j in range(i+1, len(mapped)) if mapped[j] is not None), seconds)
+                            weights = [max(1, len(wanted[j])) for j in range(i, len(mapped)) if mapped[j] is None]
+                            rank = sum(1 for j in range(i) if mapped[j] is None)
+                            count = max(1, len(weights))
+                            left = prev + (nxt-prev) * rank / count
+                            right = prev + (nxt-prev) * (rank+1) / count
+                            mapped[i] = (left, right)
+                        aligned = [
+                            {"word": word, "start": round(max(0.0, span[0]), 4),
+                             "end": round(min(seconds, max(span[0] + 0.01, span[1])), 4)}
+                            for word, span in zip(script_words, mapped)
+                        ]
+                        method = "whisper_word_timestamps"
+                except Exception as exc:
+                    print(f"word alignment warning for {audio_path.name}: {str(exc)[:120]}", flush=True)
+            if aligned is None:
+                aligned = _estimated_word_spans(beat.get("say", ""), seconds)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix(".tmp.json")
+            tmp.write_text(json.dumps({"method": method, "audio": audio_path.name, "words": aligned},
+                                      ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(target)
+            created += 1
+    print(f"word alignment: {created} file(s) created ({'Whisper' if model else 'estimated timing'})", flush=True)
+    return created
+
+
 
 def _slice_batch_wav(batch_wav: Path, beats: list[tuple[str, str]], out_dir: Path, sr: int = 24000, whisper_model=None) -> None:
     """Align a multi-beat Gemini TTS WAV via faster-whisper + longest silence-gap midpoint into per-beat WAVs."""
@@ -302,9 +440,11 @@ def _slice_batch_wav(batch_wav: Path, beats: list[tuple[str, str]], out_dir: Pat
         if len(seg) > 2 * fade_n and fade_n > 0:
             seg[:fade_n] *= np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
             seg[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+        leading_pad = False
         if len(seg) >= w_edge:
             if float(np.sqrt(np.mean(seg[:w_edge] ** 2))) > 0.015:
                 seg = np.concatenate([np.zeros(pad_n, dtype=np.float32), seg])
+                leading_pad = True
             if float(np.sqrt(np.mean(seg[-w_edge:] ** 2))) > 0.015:
                 seg = np.concatenate([seg, np.zeros(pad_n, dtype=np.float32)])
         pcm16 = (np.clip(seg, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
@@ -313,6 +453,40 @@ def _slice_batch_wav(batch_wav: Path, beats: list[tuple[str, str]], out_dir: Pat
         with wave.open(str(tmp), "wb") as wf:
             wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(pcm16)
         tmp.replace(target)
+
+        # Persist the same Whisper word timestamps used to cut the batch, relative to this beat WAV.
+        s0, s1 = beat_ranges[b_idx]
+        local_spans = [times[k] for k in range(s0, s1)]
+        cursor = 0
+        while cursor < len(local_spans):
+            if local_spans[cursor] is not None:
+                cursor += 1
+                continue
+            run_start = cursor
+            while cursor < len(local_spans) and local_spans[cursor] is None:
+                cursor += 1
+            left = local_spans[run_start - 1][1] if run_start > 0 and local_spans[run_start - 1] else cuts[b_idx]
+            right = local_spans[cursor][0] if cursor < len(local_spans) and local_spans[cursor] else cuts[b_idx + 1]
+            run_weights = [max(1, len(script_toks[s0 + j])) for j in range(run_start, cursor)]
+            total_weight = float(sum(run_weights)) or 1.0
+            position = left
+            for j, weight in zip(range(run_start, cursor), run_weights):
+                next_position = position + (right - left) * weight / total_weight
+                local_spans[j] = (position, next_position)
+                position = next_position
+        word_items = []
+        lead_offset = pad_n / float(sr) if leading_pad else 0.0
+        for token_index, token_text in enumerate(script_toks[s0:s1]):
+            span = local_spans[token_index]
+            start_time = max(0.0, span[0] - cuts[b_idx]) + lead_offset
+            end_time = max(start_time + 0.01, span[1] - cuts[b_idx]) + lead_offset
+            word_items.append({"word": token_text, "start": round(start_time, 4),
+                               "end": round(min(len(seg) / float(sr), end_time), 4)})
+        align_path = out_dir / f"{sid}.words.json"
+        align_tmp = align_path.with_suffix(".tmp.json")
+        align_tmp.write_text(json.dumps({"method": "whisper_batch", "audio": target.name,
+                                         "words": word_items}, ensure_ascii=False, indent=2), encoding="utf-8")
+        align_tmp.replace(align_path)
         print(f"voice (gemini): {target.name} ({len(seg)/sr:.2f}s)", flush=True)
 
 
@@ -375,7 +549,8 @@ def synthesize_gemini(
         from faster_whisper import WhisperModel
         whisper_model = WhisperModel("base.en", device="cpu", compute_type="int8")
         can_batch = True
-    except ImportError:
+    except Exception as exc:
+        print(f"voice (gemini): Whisper unavailable; generating one beat per request: {str(exc)[:140]}", flush=True)
         whisper_model = None
         can_batch = False
 
@@ -417,6 +592,7 @@ def synthesize_gemini(
         _slice_batch_wav(seg_wav, batch, out, sr=24000, whisper_model=whisper_model)
     for name, r0, r1 in audit_edges(project, story):
         print(f"  [warn] edge speech in {name}: start_rms={r0:.4f} end_rms={r1:.4f}", flush=True)
+    ensure_word_alignments(project, story)
 
 
 def _find_kokoro_config(config_path=None) -> tuple[Path, Path]:
@@ -459,6 +635,7 @@ def synthesize_kokoro(project, story, config_path=None, force=False):
                 w.setframerate(rate)
                 w.writeframes((np.clip(samples, -1, 1) * 32767).astype(np.int16).tobytes())
             print("voice (kokoro):", target.name, flush=True)
+    ensure_word_alignments(project, story)
 
 
 def synthesize(project, story, voice_name, force=False, rate="+0%"):
@@ -481,6 +658,7 @@ def synthesize(project, story, voice_name, force=False, rate="+0%"):
                 print("voice:", target.name)
 
     asyncio.run(run())
+    ensure_word_alignments(project, story)
 
 
 def build_track(timeline, frame_counts, fps, out_path):

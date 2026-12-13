@@ -37,3 +37,6 @@ Each beat's say field is one spoken sentence. Provide beat audio in voice/<chapt
 - No burned-in captions unless explicitly enabled.
 - One render worker on Raspberry Pi 5 to begin; benchmark before increasing.
 - Use draft renders for iteration; inspect the complete final MP4 before upload.
+
+
+On Raspberry Pi, optional intermediate workspace: `python -m techtoon render projects/<topic> --jobs 1 --work-dir /dev/shm/techtoon`. This keeps temporary chapter files and the audio mix off the microSD; check available `/dev/shm` capacity first. The final MP4 remains in `projects/<topic>/out/`.

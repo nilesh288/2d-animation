@@ -522,10 +522,24 @@ def storyboard(project, story):
     return out / "storyboard.png", v.factory
 
 
-def _chapter_hash(ch, spans, size, fps, crf, meta):
-    h = hashlib.sha1()
-    key = [ch.spec, [(round(a, 4), round(b, 4), str(p) if p else None) for a, b, p in spans],
-           list(size), int(fps), int(crf),
+def _chapter_hash(ch, spans, size, fps, crf, meta, project=None, previous_hash=None):
+    h = hashlib.sha256()
+    assets = {}
+    if project is not None:
+        root = Path(project) / "assets"
+        ids = {n.get("asset") for n in ch.nodes.values() if n.get("type") == "image"}
+        if ch.spec.get("plate"):
+            ids.add(ch.spec["plate"])
+        for aid in sorted(x for x in ids if x):
+            path = root / f"{aid}.png"
+            if path.is_file():
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                assets[aid] = digest
+            else:
+                assets[aid] = "missing"
+    key = ["techtoon-render-v2", ch.spec,
+           [(round(a, 4), round(b, 4), str(p) if p else None) for a, b, p in spans],
+           list(size), int(fps), int(crf), assets, previous_hash,
            {k: meta.get(k) for k in ("theme", "captions", "progress_bar", "grid", "font", "steps")}]
     h.update(json.dumps(key, sort_keys=True, default=str).encode("utf-8"))
     return h.hexdigest()
@@ -598,6 +612,7 @@ def render(project, story, draft=False, only=None, jobs=None, crf=20, size=None,
     parts_dir = out / ("parts_draft" if draft else f"parts_{size[0]}x{size[1]}")
     parts_dir.mkdir(parents=True, exist_ok=True)
     parts, counts, todo = [], [], []
+    previous_hash = None
     for idx, ch in enumerate(v.chapters):
         cid = ch.spec["id"]
         part = parts_dir / f"{cid}.mp4"
@@ -607,14 +622,15 @@ def render(project, story, draft=False, only=None, jobs=None, crf=20, size=None,
             if not part.is_file():
                 raise SystemExit(f"--chapter needs the others rendered first ({part.name} is missing)")
             continue
-        ch_hash = _chapter_hash(ch, v.tl[idx][0], size, fps, crf, meta)
+        ch_hash = _chapter_hash(ch, v.tl[idx][0], size, fps, crf, meta, project=project, previous_hash=previous_hash)
+        previous_hash = ch_hash
         hp = part.with_name(part.name + ".hash")
         if not force and part.is_file() and part.stat().st_size > 1000 and hp.is_file() and hp.read_text(encoding="utf-8").strip() == ch_hash:
             print(f"chapter {cid}: cached", flush=True)
             continue
         todo.append((str(project), story, size, idx, fps, part, crf, ch_hash))
     todo.sort(key=lambda a: -counts[a[3]])                 # longest first keeps workers busy
-    jobs = jobs or os.cpu_count() or 1
+    jobs = max(1, int(jobs or 1))
     if todo:
         with ProcessPoolExecutor(max_workers=min(jobs, max(1, len(todo))), mp_context=multiprocessing.get_context("spawn")) as pool:
             list(pool.map(_worker, todo))

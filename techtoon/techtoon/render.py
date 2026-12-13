@@ -50,29 +50,30 @@ class Chapter:
         for beat, (start, end, _) in zip(spec["beats"], spans):
             acts = beat.get("do", [])
             step = min(0.55, (end - start) * 0.55 / max(1, len(acts)))   # stagger within the beat
-            spot = None
             for k, a in enumerate(acts):
                 at = start + (a["pos"] * (end - start) if "pos" in a else a.get("delay", k * step))
                 if "show" in a:
                     nid = a["show"]
-                    self.shows[nid] = at
+                    self.shows.setdefault(nid, []).append(at)
                     node = self.nodes[nid]
                     name = a.get("how") or node.get("enter", "auto")
                     self.enter[nid] = picker.pick(node["type"]) if name == "auto" else name
                 elif "hide" in a:
-                    self.hides[a["hide"]] = at
+                    self.hides.setdefault(a["hide"], []).append(at)
                 elif "send" in a:
                     dur = a.get("time", max(1.1, min(2.2, (end - at) * 0.75)))
                     self.sends.append((a["send"], at, dur, a.get("label"), a.get("reverse", False)))
                 elif "spotlight" in a:
-                    spot = a["spotlight"] if isinstance(a["spotlight"], list) else [a["spotlight"]]
+                    selected = a["spotlight"] if isinstance(a["spotlight"], list) else [a["spotlight"]]
+                    self.spots.append((at, selected))
                 elif "highlight" in a:
                     self.marks.append((a["highlight"], at))
                 elif "run" in a:
                     self.runs.setdefault(a["run"], []).append((at, a["text"]))
                 elif "camera" in a:
                     extra_cams.append((at, a["camera"]))
-            self.spots.append((start, spot))
+            self.spots.append((end, None))
+        self.spots.sort(key=lambda item: item[0])
         self.cameras = self._plan_camera(extra_cams)
 
     # ---- camera ------------------------------------------------------------
@@ -87,7 +88,7 @@ class Chapter:
             w, h = sp.size
             extra = (130 if n.get("sublabel") else 95) if n.get("label") else 0
             return x - w / 2, y - h / 2, x + w / 2, y + h / 2 + extra
-        if kind == "card":
+        elif kind == "card":
             sp = self.f.card(n, len(n.get("lines", [])))
         elif kind == "terminal":
             sp = self.f.terminal(n, [], False)
@@ -161,11 +162,13 @@ class Chapter:
 
     # ---- state ---------------------------------------------------------------
     def presence(self, nid, t):
-        born = self.shows.get(nid)
-        if born is None or t < born:
+        # Resolve the most recent show event, then only its following hide event.
+        borns = [at for at in self.shows.get(nid, []) if at <= t]
+        if not borns:
             return 0.0, 0.0
-        gone = self.hides.get(nid)
-        fade = 1.0 if gone is None or gone < born or t < gone else 1 - M.smooth((t - gone) / 0.5)
+        born = max(borns)
+        gone = next((at for at in sorted(self.hides.get(nid, [])) if at >= born), None)
+        fade = 1.0 if gone is None or t < gone else 1 - M.smooth((t - gone) / 0.5)
         return fade, t - born
 
     def focus_level(self, nid, t):

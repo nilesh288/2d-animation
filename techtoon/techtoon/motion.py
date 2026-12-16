@@ -30,17 +30,19 @@ def in_out(p):
 
 
 ENTER_TIME = 0.9
+HIDE_TIME = 0.22
 # name -> f(p) returning offsets (world units), scale, alpha, blur amount, wipe reveal
 ENTRANCES = {
     "rise":        lambda p: dict(dy=90 * (1 - out_expo(p)), alpha=smooth(p * 1.6)),
-    "materialize": lambda p: dict(scale=1.14 - 0.14 * out_expo(p), alpha=smooth(p * 1.3), blur=1 - smooth(p)),
+    "materialize": lambda p: dict(scale=1.14 - 0.14 * out_expo(p), alpha=smooth(p * 1.3)),
     "drop":        lambda p: dict(dy=-150 * (1 - spring(p)), alpha=smooth(p * 3)),
-    "glide":       lambda p: dict(dx=-160 * (1 - out_expo(p)), alpha=smooth(p * 1.6), blur=1 - smooth(p * 1.8)),
+    "glide":       lambda p: dict(dx=-160 * (1 - out_expo(p)), alpha=smooth(p * 1.6)),
     "reveal":      lambda p: dict(reveal=in_out(p)),
     "bloom":       lambda p: dict(scale=0.55 + 0.45 * spring(p), alpha=smooth(p * 2.5)),
 }
 POOLS = {
     "image": ["materialize", "drop", "rise", "bloom", "glide"],
+    "prop": ["rise", "bloom", "drop", "materialize", "glide"],
     "card": ["rise", "reveal", "glide"],
     "code": ["rise", "materialize"],
     "stat": ["bloom", "rise"],
@@ -64,27 +66,14 @@ class Picker:
         return name
 
 
-TRANSITIONS = ["zoom", "whip", "wipe", "dissolve"]
-TRANSITION_TIME = 0.8
+TRANSITIONS = ["dissolve", "wipe", "dissolve", "wipe"]
+TRANSITION_TIME = 0.45
 
 
 def transition(kind, old, new, p):
     """Blend the last frame of the previous chapter into the current frame."""
     H, W = new.shape[:2]
     e = in_out(p)
-
-    def scaled(img, s):
-        M = np.float32([[s, 0, W / 2 * (1 - s)], [0, s, H / 2 * (1 - s)]])
-        return cv2.warpAffine(img, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
-
-    if kind == "zoom":
-        return cv2.addWeighted(scaled(old, 1 + 1.6 * e), 1 - e, scaled(new, 0.8 + 0.2 * e), e, 0)
-    if kind == "whip":
-        strip = np.concatenate([old, new], axis=1)
-        x = int(round(W * e))
-        out = strip[:, x:x + W]
-        k = int(W * 0.09 * math.sin(math.pi * p)) | 1
-        return cv2.blur(out, (k, 1)) if k > 2 else out.copy()
     if kind == "wipe":
         ys, xs = np.mgrid[0:H, 0:W].astype(np.float32)
         d = (xs + ys * 0.45) / (W + H * 0.45)

@@ -150,6 +150,56 @@ def _tok(s: str) -> list[str]:
     return [_NUM_WORDS.get(t, t) for t in re.findall(r"[a-z0-9']+", str(s).lower().replace("\u2019", "'"))]
 
 
+def trim_silence(samples, sr: int, lead_pad: float = 0.04, trail_pad: float = 0.06, fade_s: float = 0.006):
+    """Trim excess leading/trailing silence while keeping a clean breath/consonant safety pad."""
+    import numpy as np
+
+    if len(samples) == 0:
+        return samples
+    hop = max(1, sr // 100)
+    n_bins = len(samples) // hop
+    if n_bins <= 0:
+        return samples
+    rms = np.sqrt((samples[:n_bins * hop].reshape(-1, hop) ** 2).mean(axis=1))
+    noise_floor = float(np.percentile(rms, 10)) if len(rms) > 20 else 0.002
+    thresh = max(0.008, noise_floor * 3.0)
+    active = np.where(rms > thresh)[0]
+    if len(active) == 0:
+        return samples
+    i0 = max(0, int(active[0] * hop - lead_pad * sr))
+    i1 = min(len(samples), int((active[-1] + 1) * hop + trail_pad * sr))
+    seg = samples[i0:i1].copy()
+    fade_n = min(len(seg) // 4, int(fade_s * sr))
+    if fade_n > 0:
+        seg[:fade_n] *= np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
+        seg[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+    return seg
+
+
+def trim_wav_file(path: Path, lead_pad: float = 0.04, trail_pad: float = 0.06) -> float:
+    """Trim leading/trailing silence in a mono 16-bit WAV file in-place. Returns new duration in seconds."""
+    import numpy as np
+
+    with wave.open(str(path), "rb") as wf:
+        ch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        sr = wf.getframerate()
+        raw = wf.readframes(wf.getnframes())
+    if ch != 1 or sw != 2:
+        raise ValueError(f"{path}: expected mono 16-bit WAV, got ch={ch}, sw={sw}")
+    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    seg = trim_silence(samples, sr, lead_pad=lead_pad, trail_pad=trail_pad)
+    pcm16 = (np.clip(seg, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+    tmp = path.with_suffix(".tmp.wav")
+    with wave.open(str(tmp), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm16)
+    tmp.replace(path)
+    return len(seg) / float(sr)
+
+
 def _slice_batch_wav(batch_wav: Path, beats: list[tuple[str, str]], out_dir: Path, sr: int = 24000, whisper_model=None) -> None:
     """Align a multi-beat Gemini TTS WAV via faster-whisper + longest silence-gap midpoint into per-beat WAVs."""
     import difflib
@@ -164,9 +214,11 @@ def _slice_batch_wav(batch_wav: Path, beats: list[tuple[str, str]], out_dir: Pat
     if len(beats) == 1:
         sid, _ = beats[0]
         target = out_dir / f"{sid}.wav"
+        seg = trim_silence(samples, sr)
+        pcm16 = (np.clip(seg, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
         tmp = target.with_suffix(".tmp.wav")
         with wave.open(str(tmp), "wb") as wf:
-            wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(raw)
+            wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(pcm16)
         tmp.replace(target)
         print("voice (gemini):", target.name, flush=True)
         return
@@ -292,21 +344,10 @@ def _slice_batch_wav(batch_wav: Path, beats: list[tuple[str, str]], out_dir: Pat
         cuts.append(c_t)
     cuts.append(min(total_dur, last_speech + 0.30))
 
-    fade_n = int(0.006 * sr)
-    pad_n = int(0.06 * sr)
-    w_edge = int(0.025 * sr)
     for b_idx, (sid, _) in enumerate(beats):
         i0 = max(0, int(cuts[b_idx] * sr))
         i1 = min(len(samples), int(cuts[b_idx + 1] * sr))
-        seg = samples[i0:i1].copy()
-        if len(seg) > 2 * fade_n and fade_n > 0:
-            seg[:fade_n] *= np.linspace(0.0, 1.0, fade_n, dtype=np.float32)
-            seg[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
-        if len(seg) >= w_edge:
-            if float(np.sqrt(np.mean(seg[:w_edge] ** 2))) > 0.015:
-                seg = np.concatenate([np.zeros(pad_n, dtype=np.float32), seg])
-            if float(np.sqrt(np.mean(seg[-w_edge:] ** 2))) > 0.015:
-                seg = np.concatenate([seg, np.zeros(pad_n, dtype=np.float32)])
+        seg = trim_silence(samples[i0:i1], sr)
         pcm16 = (np.clip(seg, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
         target = out_dir / f"{sid}.wav"
         tmp = target.with_suffix(".tmp.wav")

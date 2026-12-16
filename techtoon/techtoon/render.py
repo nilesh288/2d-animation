@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import audio, motion as M, story as S, voice
+from . import audio, motion as M, props as PR, story as S, voice
 from .gfx import THEMES, blit, font, wrap
 from .nodes import Factory
 
@@ -44,35 +44,56 @@ class Chapter:
         self.spec, self.spans, self.length = spec, spans, length
         self.f, self.theme, self.meta = factory, theme, meta
         self.nodes = {n["id"]: n for n in spec.get("nodes", [])}
-        self.shows, self.hides, self.sends, self.spots, self.marks = {}, {}, [], [], []
+        self.vis: dict[str, list[tuple[float, bool]]] = {}
+        self.sends, self.spots, self.marks = [], [], []
+        self.sets, self.plays = {}, {}
+        self.focus_style = meta.get("focus_style", "dim")
+        self.hl_style = meta.get("highlight_style", "glow")
         picker = M.Picker()
         self.enter, self.runs, extra_cams = {}, {}, []
         for beat, (start, end, _) in zip(spec["beats"], spans):
             acts = beat.get("do", [])
-            step = min(0.55, (end - start) * 0.55 / max(1, len(acts)))   # stagger within the beat
-            spot = None
-            for k, a in enumerate(acts):
-                at = start + (a["pos"] * (end - start) if "pos" in a else a.get("delay", k * step))
+            non_hide = [a for a in acts if "hide" not in a]
+            step = min(0.55, (end - start) * 0.55 / max(1, len(non_hide)))   # stagger non-hide actions within the beat
+            spot, spot_at = None, start
+            sk = 0
+            for a in acts:
+                if "pos" in a:
+                    at = start + a["pos"] * (end - start)
+                elif "delay" in a:
+                    at = start + a["delay"]
+                elif "hide" in a:
+                    at = start
+                else:
+                    at = start + sk * step
+                    sk += 1
                 if "show" in a:
                     nid = a["show"]
-                    self.shows[nid] = at
+                    self.vis.setdefault(nid, []).append((at, True))
                     node = self.nodes[nid]
                     name = a.get("how") or node.get("enter", "auto")
                     self.enter[nid] = picker.pick(node["type"]) if name == "auto" else name
                 elif "hide" in a:
-                    self.hides[a["hide"]] = at
+                    self.vis.setdefault(a["hide"], []).append((at, False))
                 elif "send" in a:
                     dur = a.get("time", max(1.1, min(2.2, (end - at) * 0.75)))
                     self.sends.append((a["send"], at, dur, a.get("label"), a.get("reverse", False)))
                 elif "spotlight" in a:
                     spot = a["spotlight"] if isinstance(a["spotlight"], list) else [a["spotlight"]]
+                    spot_at = at
                 elif "highlight" in a:
-                    self.marks.append((a["highlight"], at))
+                    self.marks.append((a["highlight"], at, a.get("style", self.hl_style)))
                 elif "run" in a:
                     self.runs.setdefault(a["run"], []).append((at, a["text"]))
                 elif "camera" in a:
                     extra_cams.append((at, a["camera"]))
-            self.spots.append((start, spot))
+                elif "set" in a:
+                    self.sets.setdefault(a["set"], []).append((at, float(a.get("time", 0.6)), a["state"]))
+                elif "play" in a:
+                    self.plays.setdefault(a["play"], []).append((at, a["anim"], float(a.get("time", 0.7))))
+            self.spots.append((spot_at if spot else start, spot))
+        for events in self.vis.values():
+            events.sort(key=lambda e: e[0])
         self.cameras = self._plan_camera(extra_cams)
 
     # ---- camera ------------------------------------------------------------
@@ -80,9 +101,11 @@ class Chapter:
         n = self.nodes[nid]
         x, y = n["at"]
         kind = n["type"]
-        if kind == "image":
-            sp = self.f.image(n["asset"], n.get("size", 360))
-            w, h = sp.size
+        if kind in ("image", "prop"):
+            if kind == "prop":
+                w, h = self.f.prop_size(n)
+            else:
+                w, h = self.f.image(n["asset"], n.get("size", 360)).size
             extra = (130 if n.get("sublabel") else 95) if n.get("label") else 0
             return x - w / 2, y - h / 2, x + w / 2, y + h / 2 + extra
         if kind == "card":
@@ -158,12 +181,57 @@ class Chapter:
         return pos[0], pos[1], pos[2] * (1 + 0.025 * t / self.length)
 
     # ---- state ---------------------------------------------------------------
+    def prop_state(self, nid, t):
+        """The state of a drawn prop at time t: node state, then each `set` blended in over its time."""
+        node = self.nodes[nid]
+        st = PR.merge(PR.PROPS[node["kind"]][3], node.get("state"))
+        for at, dur, new in sorted(self.sets.get(nid, []), key=lambda c: c[0]):
+            if t < at:
+                break
+            target = PR.merge(st, new)
+            if dur <= 0 or t >= at + dur:
+                st = target
+            else:
+                st = PR.lerp_state(st, target, max(1e-6, M.in_out((t - at) / dur)))
+        return st
+
+    def prop_fx(self, nid, t):
+        """(scale, dx, dy) from `play` effects: pop, shake, bounce."""
+        sc, dx, dy = 1.0, 0.0, 0.0
+        for at, anim, dur in self.plays.get(nid, []):
+            p = (t - at) / max(0.2, dur)
+            if not 0 <= p <= 1:
+                continue
+            if anim == "pop":
+                sc *= 1 + 0.14 * math.sin(math.pi * p)
+            elif anim == "shake":
+                dx += 14 * math.sin(p * 38) * (1 - p)
+            elif anim == "bounce":
+                dy -= 46 * abs(math.sin(math.pi * p * 2)) * (1 - p)
+        return sc, dx, dy
+
     def presence(self, nid, t):
-        born = self.shows.get(nid)
-        if born is None or t < born:
+        events = self.vis.get(nid)
+        if not events:
             return 0.0, 0.0
-        gone = self.hides.get(nid)
-        fade = 1.0 if gone is None or gone < born or t < gone else 1 - M.smooth((t - gone) / 0.5)
+        born, gone = None, None
+        for at, visible in events:
+            if at > t:
+                break
+            if visible:
+                if born is None or gone is not None:
+                    born = at
+                    gone = None
+            else:
+                if born is not None and gone is None:
+                    gone = at
+        if born is None:
+            return 0.0, 0.0
+        if gone is None:
+            return 1.0, t - born
+        fade = 1.0 - M.out_expo((t - gone) / M.HIDE_TIME)
+        if fade < 0.005:
+            return 0.0, 0.0
         return fade, t - born
 
     def focus_level(self, nid, t):
@@ -173,7 +241,7 @@ class Chapter:
             if t < start:
                 break
             target = 0.0 if spot is None or nid in spot else 1.0
-            level += (target - level) * M.smooth((t - start) / 0.6)
+            level += (target - level) * M.smooth((t - start) / 0.35)
         return level
 
     # ---- links ---------------------------------------------------------------
@@ -185,7 +253,7 @@ class Chapter:
             cx, cy = node["at"]
             hw = max(x1 - cx, cx - x0)
             hh = (y1 - cy) if uy > 0 else (cy - y0)
-            return min(hw / max(abs(ux), 1e-6), hh / max(abs(uy), 1e-6)) + 18
+            return min(hw / max(abs(ux), 1e-6), hh / max(abs(uy), 1e-6)) + 26
 
         (x0, y0), (x1, y1) = a["at"], b["at"]
         bend = link.get("bend", 0)
@@ -224,11 +292,55 @@ class Chapter:
                        (*color, int(255 * alpha)), -1, cv2.LINE_AA, 4)
 
         light = bool(self.theme.get("light", False))
+        vis_boxes = []
+        for vid, vnode in self.nodes.items():
+            if vnode["type"] in ("link", "headline"):
+                continue
+            vf, _ = self.presence(vid, t)
+            if vf <= 0.05:
+                continue
+            vx0, vy0, vx1, vy1 = self._box(vid)
+            sp0, sp1 = project(vx0, vy0), project(vx1, vy1)
+            pad_px = 10.0 * z
+            vis_boxes.append((sp0[0] - pad_px, sp0[1] - pad_px, sp1[0] + pad_px, sp1[1] + pad_px))
+        placed_chips = []
+
+        def place_chip(sp, cands, scale, alpha):
+            bw = max(20.0, sp.size[0] - 68.0) * z * scale
+            bh = max(20.0, sp.size[1] - 68.0) * z * scale
+            best_pos, best_box, best_pen = cands[0], None, float("inf")
+            for cand in cands:
+                cx_, cy_ = float(cand[0]), float(cand[1])
+                box = (cx_ - bw / 2, cy_ - bh / 2, cx_ + bw / 2, cy_ + bh / 2)
+                pen = 0.0
+                for vb in vis_boxes:
+                    ox = max(0.0, min(box[2], vb[2]) - max(box[0], vb[0]))
+                    oy = max(0.0, min(box[3], vb[3]) - max(box[1], vb[1]))
+                    pen += ox * oy
+                for cb in placed_chips:
+                    ox = max(0.0, min(box[2], cb[2]) - max(box[0], cb[0]))
+                    oy = max(0.0, min(box[3], cb[3]) - max(box[1], cb[1]))
+                    pen += 2.0 * ox * oy
+                pen += 500.0 * (max(0.0, 12.0 - box[0]) + max(0.0, box[2] - (w - 12.0))
+                                + max(0.0, 12.0 - box[1]) + max(0.0, box[3] - (h - 12.0)))
+                if pen < best_pen:
+                    best_pen, best_pos, best_box = pen, np.array((cx_, cy_)), box
+                    if pen == 0.0:
+                        break
+            if best_box is not None:
+                placed_chips.append(best_box)
+            chips.append((sp, best_pos, scale, alpha))
+
         for nid, node in self.nodes.items():
             if node["type"] != "link":
                 continue
             fade, age = self.presence(nid, t)
             if not fade:
+                continue
+            fa, _ = self.presence(node["from"], t)
+            fb, _ = self.presence(node["to"], t)
+            fade *= min(fa, fb)
+            if fade <= 0.005:
                 continue
             fade *= 1 - 0.75 * self.focus_level(nid, t)
             pts = np.array([project(*p) for p in self.curve(node)], np.float64)
@@ -244,13 +356,25 @@ class Chapter:
                     tip = np.array([b, b + 24 * z * np.array((math.cos(ang + side), math.sin(ang + side)))])
                     stroke(tip, accent, 4, (0.92 if light else 0.8) * fade)
             if node.get("label") and grow >= 1:
-                chips.append((self.f.label(node["label"]), pts[len(pts) // 2], 0.62, fade))
+                lsp = self.f.label(node["label"])
+                pm = pts[len(pts) // 2]
+                cm = 0.5 * (pts[0] + pts[-1])
+                ov = pm - cm
+                on = np.linalg.norm(ov)
+                out_n = ov / on if on > 2.0 else np.array((0.0, -1.0))
+                place_chip(lsp, [pm, pm + out_n * 42.0 * z, pm - out_n * 42.0 * z,
+                                 pm + np.array((0.0, -44.0 * z)), pm + np.array((0.0, 44.0 * z))], 0.62, fade)
 
         for nid, start, dur, label, reverse in self.sends:
             p = (t - start) / dur
             if not 0 <= p <= 1.35:
                 continue
             link = self.nodes[nid]
+            fl, _ = self.presence(nid, t)
+            fa, _ = self.presence(link["from"], t)
+            fb, _ = self.presence(link["to"], t)
+            if min(fl, fa, fb) <= 0.05:
+                continue
             pts = np.array([project(*q) for q in self.curve(link)], np.float64)
             if reverse:
                 pts = pts[::-1]
@@ -265,24 +389,65 @@ class Chapter:
                 if light:
                     dot(here, (255, 255, 255), 5)
                 if label:
-                    chips.append((self.f.chip(label, warm), here - np.array((0, 52 * z)), 1.0,
-                                  min(1.0, p * 7, (1 - p) * 7 + 0.35)))
+                    chip_sp = self.f.chip(label, warm)
+                    dx_l = abs(pts[-1][0] - pts[0][0])
+                    dy_l = abs(pts[-1][1] - pts[0][1])
+                    pm = pts[len(pts) // 2]
+                    cm = 0.5 * (pts[0] + pts[-1])
+                    ov = pm - cm
+                    on = np.linalg.norm(ov)
+                    out_n = ov / on if on > 2.0 else np.array((0.0, -1.0))
+                    if dy_l > dx_l * 0.85:
+                        side = 1.0 if (pm[0] >= cm[0]) else -1.0
+                        hw_off = (max(40.0, chip_sp.size[0] - 80.0) * 0.5 + 24.0) * z
+                        cands = [
+                            here + np.array((side * hw_off, 0.0)),
+                            here + np.array((side * hw_off, 28.0 * z)),
+                            here + np.array((side * hw_off, -28.0 * z)),
+                            here + np.array((-side * hw_off, 0.0)),
+                            pm + np.array((side * hw_off, 0.0)),
+                            here + np.array((side * (hw_off + 28.0 * z), 0.0)),
+                        ]
+                    else:
+                        vert = -1.0 if (on <= 2.0 or out_n[1] <= 0.0) else 1.0
+                        cands = [
+                            here + np.array((0.0, vert * 52.0 * z)),
+                            here + np.array((0.0, -vert * 52.0 * z)),
+                            here + np.array((0.0, vert * 80.0 * z)),
+                            here + np.array((0.0, -vert * 80.0 * z)),
+                            pm + np.array((0.0, vert * 52.0 * z)),
+                        ]
+                    place_chip(chip_sp, cands, 1.0, min(1.0, p * 7, (1 - p) * 6 + 0.15))
             else:                                                   # arrival ripple
                 q = (p - 1) / 0.35
                 cv2.circle(core, (int(pts[-1][0]), int(pts[-1][1])), int((14 + 70 * M.out_expo(q)) * z),
                            (*warm, int(220 * (1 - q))), max(1, int(4 * z)), cv2.LINE_AA)
                 used = True
 
-        for nid, start in self.marks:
+        accent_c = self.theme["accent"]
+        for nid, start, style in self.marks:
             p = (t - start) / 2.2
-            if not 0 <= p <= 1:
+            if not 0 <= p <= 1 or style not in ("ring", "brackets"):
                 continue
             x0, y0, x1, y1 = self._box(nid)
             c = project((x0 + x1) / 2, (y0 + y1) / 2)
-            axes = (int((x1 - x0) * 0.64 * z), int((y1 - y0) * 0.6 * z))
-            alpha = int(255 * min(1.0, (1 - p) * 3))
-            cv2.ellipse(core, (int(c[0]), int(c[1])), axes, 0, -90, -90 + 360 * M.in_out(p * 1.8),
-                        (*warm, alpha), max(2, int(5 * z)), cv2.LINE_AA)
+            if style == "ring":
+                axes = (int((x1 - x0) * 0.64 * z), int((y1 - y0) * 0.6 * z))
+                alpha = int(255 * min(1.0, (1 - p) * 3))
+                cv2.ellipse(core, (int(c[0]), int(c[1])), axes, 0, -90, -90 + 360 * M.in_out(p * 1.8),
+                            (*warm, alpha), max(2, int(5 * z)), cv2.LINE_AA)
+            else:                                                   # four corner brackets that close in, hold, fade
+                env = min(1.0, p * 5, (1 - p) * 3)
+                pad = (16 + 40 * (1 - M.out_expo(min(1.0, p * 4)))) * z
+                hw, hh = (x1 - x0) / 2 * z + pad, (y1 - y0) / 2 * z + pad
+                ln = min(hw, hh) * 0.42
+                col = (*accent_c, int(255 * env))
+                th = max(2, int(5 * z))
+                for sx in (-1, 1):
+                    for sy in (-1, 1):
+                        cx_, cy_ = c[0] + sx * hw, c[1] + sy * hh
+                        cv2.line(core, (int(cx_), int(cy_)), (int(cx_ - sx * ln), int(cy_)), col, th, cv2.LINE_AA)
+                        cv2.line(core, (int(cx_), int(cy_)), (int(cx_), int(cy_ - sy * ln)), col, th, cv2.LINE_AA)
             used = True
 
         if used and core[..., 3].any():
@@ -327,10 +492,29 @@ class Chapter:
             name = self.enter.get(nid, "rise")
             m = {"dx": 0, "dy": 0, "scale": 1.0, "alpha": 1.0, "blur": 0.0, "reveal": 1.0}
             m.update(M.ENTRANCES[name](age / M.ENTER_TIME))
-            back = self.focus_level(nid, t)
+            if fade < 1.0:
+                m["scale"] *= 0.92 + 0.08 * fade
+            back = self.focus_level(nid, t) if self.focus_style != "none" else 0.0
             alpha = m["alpha"] * fade * (1 - 0.6 * back)
+            if self.focus_style == "dim":                       # step back: smaller and lower, no blur
+                m["scale"] *= 1 - 0.05 * back
+                m["dy"] += 10 * back
+            glow, pop = 0.0, 0.0
+            for mid, mstart, mstyle in self.marks:              # highlight styles that act on the object itself
+                if mid != nid:
+                    continue
+                q = (t - mstart) / 1.8
+                if 0 <= q <= 1:
+                    env = math.sin(math.pi * q)
+                    if mstyle == "glow":
+                        glow, pop = max(glow, env), max(pop, 0.05 * env)
+                    elif mstyle == "pop":
+                        pop = max(pop, 0.11 * env)
+            m["scale"] *= 1 + pop
             if kind == "image":
                 sprite = self.f.image(node["asset"], node.get("size", 360))
+            elif kind == "prop":
+                sprite = self.f.prop(node, self.prop_state(nid, t), PR.phases(node["kind"], t))
             elif kind == "card":
                 sprite = self.f.card(node, max(0, int((age - 0.5) / node.get("line_delay", 0.7)) + 1) if age > 0.5 else 0)
             elif kind == "terminal":
@@ -345,13 +529,27 @@ class Chapter:
                     value = int(round(cur)) if isinstance(node["value"], int) else round(cur, 1)
                 sprite = self.f.stat(node, value)
             x, y = node["at"]
+            if kind == "prop":
+                fs, fdx, fdy = self.prop_fx(nid, t)
+                m["scale"] *= fs
+                m["dx"] += fdx
+                m["dy"] += fdy
+                if node.get("idle", True):                       # gentle hover so nothing sits dead still
+                    m["dy"] += 3.5 * math.sin(2 * math.pi * (t * 0.32 + (sum(map(ord, nid)) % 100) / 100.0))
             pos = project(x + m["dx"], y + m["dy"])
-            blur = max(m["blur"], back)
+            blur = back if self.focus_style == "blur" else 0.0
+            if glow > 0.01:
+                halo = self.f.halo(sprite.size[0] * 1.3, sprite.size[1] * 1.3)
+                blit(canvas, halo, *pos, z * m["scale"], glow * 0.85 * fade, m["reveal"])
+            if kind == "image" and node.get("shadow", True):
+                sh = self.f.shadow(sprite.size[0] * 0.8)
+                spos = project(x + m["dx"], y + m["dy"] + sprite.size[1] * 0.5 - sh.size[1] * 0.28)
+                blit(canvas, sh, *spos, z * m["scale"], alpha, m["reveal"])
             if blur > 0.02:
                 blit(canvas, sprite.blurred(), *pos, z * m["scale"], alpha * min(1.0, blur), m["reveal"])
             if blur < 0.98:
                 blit(canvas, sprite, *pos, z * m["scale"], alpha * (1 - blur), m["reveal"])
-            if kind == "image" and node.get("label"):
+            if kind in ("image", "prop") and node.get("label"):
                 lab = self.f.label(node["label"], node.get("sublabel"))
                 late = M.out_expo((age - 0.35) / 0.7)
                 inner = lab.size[1] - 80
@@ -531,7 +729,7 @@ def _encode(video, idx, fps, part, crf, ch_hash=None):
     proc = subprocess.Popen(
         ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
          "-s", f"{video.size[0]}x{video.size[1]}", "-r", str(fps), "-i", "-", "-c:v", "libx264",
-         "-preset", "veryfast", "-crf", str(crf), "-threads", "1", "-pix_fmt", "yuv420p", str(tmp)],
+         "-preset", "veryfast", "-crf", str(crf), "-threads", "1", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)],
         stdin=subprocess.PIPE)
     for i in range(n):
         proc.stdin.write(video.frame(idx, i / fps).tobytes())

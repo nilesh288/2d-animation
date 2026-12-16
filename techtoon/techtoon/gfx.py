@@ -137,3 +137,33 @@ def wrap(text, f, width):
         else:
             cur = trial
     return lines + [cur]
+
+
+def wrap_mono(text, f, width):
+    """Wrap monospace terminal text within `width` px while preserving indent on fitting lines."""
+    if not text or f.getlength(text) <= width:
+        return [text]
+    lines, cur = [], ""
+    lead = text[:len(text) - len(text.lstrip(" "))]
+    for token in text.split(" "):
+        cand = f"{cur} {token}" if cur else f"{lead}{token}"
+        if f.getlength(cand) <= width:
+            cur = cand
+            continue
+        if cur:
+            lines.append(cur)
+            cur = ""
+        if f.getlength(token) <= width:
+            cur = token
+        else:
+            chunk = ""
+            for ch in token:
+                if chunk and f.getlength(chunk + ch) > width:
+                    lines.append(chunk)
+                    chunk = ch
+                else:
+                    chunk += ch
+            cur = chunk
+    if cur or not lines:
+        lines.append(cur)
+    return lines

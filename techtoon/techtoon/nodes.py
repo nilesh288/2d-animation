@@ -4,8 +4,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from . import images, placeholder
-from .gfx import SS, Sprite, font, panel, wrap
+from . import images, placeholder, props as P
+from .gfx import SS, Sprite, font, panel, wrap, wrap_mono
 
 
 class Factory:
@@ -34,6 +34,58 @@ class Factory:
                 im = placeholder.draw(self.assets[aid].get("art", "chip"), light=self.theme.get("light", False))
             return Sprite(im, im.height / height)
         return self._get(("img", aid, height), make)
+
+    def prop(self, node, st, ph):
+        """Sprite of a drawn prop in state `st` (LRU cache: animated states would otherwise pile up)."""
+        size = node.get("size", 360)
+        key = P.key_of(node["kind"], st, ph, size)
+        lru = self.__dict__.setdefault("_prop_lru", {})
+        if key in lru:
+            lru[key] = lru.pop(key)
+            return lru[key]
+        im = P.render(node["kind"], P.quantise(st), ph, self.theme, size)
+        sp = Sprite(im, im.height / size)
+        lru[key] = sp
+        while len(lru) > 40:
+            lru.pop(next(iter(lru)))
+        return sp
+
+    def halo(self, w, h):
+        """Soft accent glow that sits behind a highlighted object (replaces the old amber ring)."""
+        import numpy as np
+        wb, hb = max(40, int(round(w / 20.0)) * 20), max(40, int(round(h / 20.0)) * 20)
+
+        def make():
+            W, H = int(wb * SS), int(hb * SS)
+            yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+            dx, dy = (xx - W / 2) / (W / 2), (yy - H / 2) / (H / 2)
+            a = np.exp(-(dx * dx + dy * dy) * 2.4) * 0.55
+            col = self.theme["accent"]
+            rgba = np.zeros((H, W, 4), np.uint8)
+            rgba[..., 0], rgba[..., 1], rgba[..., 2] = col[0], col[1], col[2]
+            rgba[..., 3] = np.clip(a * 255, 0, 255).astype(np.uint8)
+            return Sprite(Image.fromarray(rgba, "RGBA"), SS)
+        return self._get(("halo", wb, hb), make)
+
+    def prop_size(self, node):
+        w, h = P.design_size(node["kind"], node.get("state") or {})
+        size = node.get("size", 360)
+        return size * w / h, size
+
+    def shadow(self, width):
+        """Soft elliptical contact shadow that grounds an object on the canvas."""
+        import numpy as np
+        wb = int(round(width / 20.0)) * 20 or 20
+        def make():
+            W, H = int(wb * SS * 1.3), int(wb * SS * 0.30)
+            yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+            dx, dy = (xx - W / 2) / (W / 2), (yy - H / 2) / (H / 2)
+            a = np.exp(-(dx * dx + dy * dy) * 3.2) * min(0.6, self.theme.get("shadow", 0.14) * 2.2)
+            rgba = np.zeros((H, W, 4), np.uint8)
+            rgba[..., 0], rgba[..., 1], rgba[..., 2] = 22, 30, 60
+            rgba[..., 3] = np.clip(a * 255, 0, 255).astype(np.uint8)
+            return Sprite(Image.fromarray(rgba, "RGBA"), SS)
+        return self._get(("shadow", wb), make)
 
     def plate(self, aid, size):
         def make():
@@ -111,7 +163,8 @@ class Factory:
         def make():
             f = self._font(28, "mono")
             lines = node["text"].split("\n")
-            width = node.get("width") or max(f.getlength(t) for t in lines) / SS + 84
+            auto_w = max((f.getlength(t) for t in lines), default=0.0) / SS + 84
+            width = max(float(node.get("width") or 0.0), auto_w)
             h = 92 + 44 * len(lines)
             im, pad = panel(width, h, self.theme, radius=22, fill=(11, 15, 34, 248))
             d = ImageDraw.Draw(im)
@@ -131,9 +184,18 @@ class Factory:
         return self._get(("code", node["id"], chars, cursor), make)
 
     def terminal(self, node, lines, cursor):
-        """Fixed-size window; only the latest state of each terminal is kept in memory."""
+        """Fixed-size window; wraps lines inside width and keeps only the latest rows."""
         width, rows = node.get("width", 1040), node.get("rows", 11)
-        key = (tuple(lines[-rows:]), cursor)
+        f = self._font(27, "mono")
+        do_wrap = node.get("wrap", True)
+        usable_ss = max(120.0, width - 68.0) * SS
+        wrapped = []
+        for text, kind in lines:
+            parts = wrap_mono(text, f, usable_ss) if (do_wrap and text) else [text]
+            for part in (parts or [""]):
+                wrapped.append((part, kind))
+        shown = wrapped[-rows:]
+        key = (tuple(shown), cursor)
         slot = ("term", node["id"], id(node))
         if self.cache.get(slot, (None,))[0] != key:
             h = 96 + 42 * rows
@@ -147,10 +209,8 @@ class Factory:
             base, pad = self.cache[blank]
             im = base.copy()
             d = ImageDraw.Draw(im)
-            f = self._font(27, "mono")
             d.text(((pad + width / 2) * SS, (pad + 30) * SS), node.get("title", "Terminal"),
                    font=self._font(22, "regular"), fill=(140, 152, 190), anchor="mm")
-            shown = lines[-rows:]
             for i, (text, kind) in enumerate(shown):
                 y = (pad + 82 + 42 * i) * SS
                 color = {"cmd": (125, 232, 255), "out": (188, 198, 228), "note": (255, 196, 105)}[kind]

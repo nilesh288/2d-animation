@@ -61,7 +61,14 @@ def main():
             p.add_argument("--jobs", type=int, help="chapters rendered in parallel (default: CPU count)")
             p.add_argument("--crf", type=int, default=20, help="quality, lower is better and larger")
             p.add_argument("--outro", default=None, help="optional outro MP4 path (overrides meta.outro_video)")
+    pp = sub.add_parser("props", help="write a preview sheet of the built-in drawn props")
+    pp.add_argument("--theme", default="porcelain")
+    pp.add_argument("--out", default="props.png")
     a = ap.parse_args()
+    if a.cmd == "props":
+        from . import props as PR
+        print("Wrote", PR.gallery(a.theme, a.out))
+        return
     project = Path(a.project)
 
     if a.cmd == "new":
@@ -82,7 +89,7 @@ def main():
     if a.cmd == "check":
         tl = S.timeline(project, story)
         print(f"OK: {len(story['chapters'])} chapters, about {sum(t for _, t in tl):.0f}s")
-        for note in S.lint(story):
+        for note in S.lint(story, project):
             print("  note:", note)
         for job in flow.jobs(story):
             path = project / "assets" / job["file"]

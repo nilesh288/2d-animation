@@ -175,10 +175,10 @@ class Factory:
                 part = t[:max(0, left)]
                 y = (pad + 82 + 44 * i) * SS
                 d.text(((pad + 40) * SS, y), part, font=f, anchor="lm",
-                       fill=(120, 230, 255) if t.startswith("$") else (206, 216, 245))
+                       fill=self.theme.get("terminal_prompt", (120, 230, 255)) if t.startswith("$") else self.theme.get("terminal_text", (206, 216, 245)))
                 if cursor and 0 <= left <= len(t):
                     x = (pad + 40) * SS + f.getlength(part)
-                    d.rectangle((x + 4, y - 17 * SS, x + 18, y + 17 * SS), fill=(255, 184, 77))
+                    d.rectangle((x + 4, y - 17 * SS, x + 18, y + 17 * SS), fill=self.theme.get("yellow", (255, 184, 77)))
                 left -= len(t) + 1
             return Sprite(im, SS)
         return self._get(("code", node["id"], chars, cursor), make)
@@ -201,7 +201,7 @@ class Factory:
             h = 96 + 42 * rows
             blank = ("termbg", width, rows)
             if blank not in self.cache:
-                im, pad = panel(width, h, self.theme, radius=22, fill=(9, 13, 30, 250))
+                im, pad = panel(width, h, self.theme, radius=22, fill=tuple(self.theme.get("terminal_bg", (9, 13, 30))) + (250,))
                 d = ImageDraw.Draw(im)
                 for i, c in enumerate([(255, 95, 86), (255, 189, 46), (39, 201, 63)]):
                     d.ellipse(((pad + 26 + i * 30) * SS, (pad + 22) * SS, (pad + 42 + i * 30) * SS, (pad + 38) * SS), fill=c)
@@ -210,10 +210,10 @@ class Factory:
             im = base.copy()
             d = ImageDraw.Draw(im)
             d.text(((pad + width / 2) * SS, (pad + 30) * SS), node.get("title", "Terminal"),
-                   font=self._font(22, "regular"), fill=(140, 152, 190), anchor="mm")
+                   font=self._font(22, "regular"), fill=self.theme.get("terminal_muted", (140, 152, 190)), anchor="mm")
             for i, (text, kind) in enumerate(shown):
                 y = (pad + 82 + 42 * i) * SS
-                color = {"cmd": (125, 232, 255), "out": (188, 198, 228), "note": (255, 196, 105)}[kind]
+                color = {"cmd": self.theme.get("terminal_prompt", (125, 232, 255)), "out": self.theme.get("terminal_text", (188, 198, 228)), "note": self.theme.get("yellow", (255, 196, 105))}[kind]
                 d.text(((pad + 34) * SS, y), text, font=f, fill=color, anchor="lm")
                 if cursor and i == len(shown) - 1:
                     x = (pad + 34) * SS + f.getlength(text)

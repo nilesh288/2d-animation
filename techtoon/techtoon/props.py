@@ -152,11 +152,17 @@ class Cv:
         self.rrect(x, y + dy, w, h, r, (12, 18, 40), alpha=strength, blur=blur)
 
     def slab(self, x, y, w, h, r, top, side=None, depth=14, outline=None):
-        """A rounded slab with a lit face and a darker thickness underneath (the 2.5D look)."""
+        """Draw a rounded object face; Pulse2Pixel can flatten the default 2.5D slab."""
+        face = ("v", *top) if isinstance(top[0], tuple) else top
+        if self.theme.get("flat_props", False):
+            self.rrect(x, y, w, h, r, face)
+            edge = outline or self.theme.get("prop_edge", (222, 232, 246))
+            self.rrect_line(x, y, w, h, r, edge, 2.5)
+            return
         side = side or darken(top[0] if isinstance(top[0], tuple) else top, 0.30)
         self.rrect(x, y + depth, w, h, r, side)
-        self.rrect(x, y, w, h, r, ("v", *top) if isinstance(top[0], tuple) else top)
-        self.rrect(x + 2, y + 2, w - 4, max(3, h * 0.10), r, (255, 255, 255, 70))           # top highlight
+        self.rrect(x, y, w, h, r, face)
+        self.rrect(x + 2, y + 2, w - 4, max(3, h * 0.10), r, (255, 255, 255, 70))
         if outline:
             self.rrect_line(x, y, w, h, r, outline, 2)
 

@@ -8,7 +8,7 @@ then run `check` and `storyboard`.
 Write a story.json for a cinematic 2D explainer about **<TOPIC>** (<N> minutes, audience: <WHO>).
 No people or characters. Reply with JSON only.
 
-{"meta": {"title", "theme": "porcelain|studio|midnight", "style": "iso3d|clay|glass|flat", "fps": 30, "wpm": 150, "beat_gap": 0.22, "captions": false, "progress_bar": false, "music": "ambient", "music_gain": 0.05, "sfx": true, "outro_video": "<optional path to outro mp4>"},
+{"meta": {"title", "theme": "porcelain|studio|midnight|pulse2pixel", "style": "iso3d|clay|glass|flat", "fps": 30, "wpm": 150, "beat_gap": 0.22, "captions": false, "progress_bar": false, "music": "ambient", "music_gain": 0.05, "sfx": true, "outro_video": "<optional path to outro mp4>"},
  "assets": {"<id>": {"kind": "object|plate", "prompt": "subject only", "key": "green|magenta|white",
                      "aspect": "1:1|16:9", "art": "laptop|server|database|globe|chip"}},
  "chapters": [{"id": "c1", "kicker": "short name", "transition": "auto|dissolve|wipe", "hold": 0.40,
@@ -61,6 +61,13 @@ Mandatory Authoring Rules (v3):
      stopping at an intermediate hop when narration says the server responds to the browser).
    - Include every visible node (including top terminal/code boxes and outer left/right nodes) in `camera.focus`
      whenever zooming so nothing is clipped by frame edges.
+
+Pulse2Pixel reference mode (when `meta.theme` is `pulse2pixel`):
+- Use a deep navy atmosphere with a restrained cyan/teal/green/coral accent system; reserve bright colour for meaningful state, syntax, or data emphasis.
+- Use bold white editorial headlines, short uppercase kickers, readable muted secondary labels, and monospace terminal/code text.
+- Prefer terminal windows with a compact title bar, three small window controls, dark ink surface, cyan command prompt, cool grey output, green success, and coral errors.
+- Prefer flat, outlined, rounded vector props with simple silhouettes and clear internal details. Avoid glossy 3D bevels, photorealistic objects, excessive gradients, and generic floating cards.
+- Mix full-frame typography, terminal demonstrations, connected diagrams, and one large illustrative object. Do not repeat the same composition in adjacent beats.
 
 General Rules:
 - 3-5+ chapters; one journey or system per chapter, laid out spatially (about 600-750 apart).

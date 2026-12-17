@@ -177,6 +177,19 @@ def palette(theme):
         ok=(22, 163, 74), bad=(220, 38, 38), warn=(245, 158, 11), cyan=(6, 182, 212),
         white=(255, 255, 255), gold=((252, 211, 77), (217, 119, 6)),
         blue=((96, 140, 255), (37, 80, 220)),
+        green=tuple(theme.get("green", (22, 163, 74))),
+        coral=tuple(theme.get("coral", (220, 38, 38))),
+        cyan=tuple(theme.get("cyan", (6, 182, 212))),
+        terminal_bg=tuple(theme.get("terminal_bg", (9, 13, 26))),
+        terminal_text=tuple(theme.get("terminal_text", (203, 213, 225))),
+        terminal_muted=tuple(theme.get("terminal_muted", (116, 129, 154))),
+        terminal_prompt=tuple(theme.get("terminal_prompt", theme["accent"])),
+        terminal_error=tuple(theme.get("terminal_error", (220, 38, 38))),
+        terminal_success=tuple(theme.get("terminal_success", (22, 163, 74))),
+        syntax_keyword=tuple(theme.get("syntax_keyword", (167, 139, 250))),
+        syntax_string=tuple(theme.get("syntax_string", (134, 239, 172))),
+        syntax_number=tuple(theme.get("syntax_number", (253, 186, 116))),
+        syntax_comment=tuple(theme.get("syntax_comment", (148, 163, 184))),
     )
 
 
@@ -242,7 +255,7 @@ def screen(c, x, y, w, h, st, ph):
             c.rrect(cx0 + cw * 0.30, cy0 + ch_ * 0.64, cw * 0.40, ch_ * 0.05, 5, (226, 232, 240))
         return
     if app == "terminal":
-        c.rrect(x, y, w, h, r, ("v", (17, 24, 39), (9, 13, 26)))
+        c.rrect(x, y, w, h, r, ("v", P["terminal_bg"], (5, 10, 22)))
         lines = st.get("lines", [])
         tot = sum(len(s) for s in lines) or 1
         shown = int(round(tot * float(st.get("type", 1.0))))
@@ -254,17 +267,25 @@ def screen(c, x, y, w, h, st, ph):
             part = s[:shown]
             shown -= len(s)
             cmd = s.startswith("$")
-            c.text(x + w * 0.04, yy, part, fs, P["cyan"] if cmd else (203, 213, 225), anchor="la", style="mono")
+            if s.startswith("#") or s.startswith("WARNING:"):
+                color = P["terminal_muted"] if s.startswith("#") else P["warn"]
+            elif "error" in s.lower() or "failed" in s.lower():
+                color = P["terminal_error"]
+            elif "success" in s.lower() or "complete" in s.lower():
+                color = P["terminal_success"]
+            else:
+                color = P["terminal_prompt"] if cmd else P["terminal_text"]
+            c.text(x + w * 0.04, yy, part, fs, color, anchor="la", style="mono")
             yy += fs * 1.55
         if ph.get("cursor", 1):
             c.rrect(x + w * 0.04, yy, fs * 0.55, fs * 1.05, 2, P["acc2"])
         return
     if app == "code":
         c.rrect(x, y, w, h, r, ("v", (24, 32, 56), (12, 18, 38)))
-        cols = (P["cyan"], (167, 139, 250), (253, 186, 116), (134, 239, 172), (148, 163, 184))
+        cols = (P["terminal_prompt"], P["syntax_keyword"], P["syntax_number"], P["syntax_string"], P["syntax_comment"])
         for i in range(9):
             indent = (0, 1, 1, 2, 2, 1, 0, 1, 0)[i]
-            c.text(x + w * 0.035, y + h * (0.10 + i * 0.095), str(i + 1), h * 0.045, (71, 85, 105), anchor="lm", style="mono")
+            c.text(x + w * 0.035, y + h * (0.10 + i * 0.095), str(i + 1), h * 0.045, P["terminal_muted"], anchor="lm", style="mono")
             xx = x + w * (0.10 + indent * 0.06)
             for j, seg in enumerate((0.16, 0.22, 0.12)[: 2 + (i % 2)]):
                 c.rrect(xx, y + h * (0.10 + i * 0.095) - h * 0.016, w * seg, h * 0.032, 4, cols[(i + j * 2) % 5])

@@ -166,7 +166,7 @@ class Factory:
             auto_w = max((f.getlength(t) for t in lines), default=0.0) / SS + 84
             width = max(float(node.get("width") or 0.0), auto_w)
             h = 92 + 44 * len(lines)
-            im, pad = panel(width, h, self.theme, radius=22, fill=(11, 15, 34, 248))
+            im, pad = panel(width, h, self.theme, radius=22, fill=tuple(self.theme.get("terminal_bg", (11, 15, 34))) + (248,))
             d = ImageDraw.Draw(im)
             for i, c in enumerate([(255, 95, 86), (255, 189, 46), (39, 201, 63)]):
                 d.ellipse(((pad + 26 + i * 30) * SS, (pad + 24) * SS, (pad + 42 + i * 30) * SS, (pad + 40) * SS), fill=c)
@@ -217,7 +217,7 @@ class Factory:
                 d.text(((pad + 34) * SS, y), text, font=f, fill=color, anchor="lm")
                 if cursor and i == len(shown) - 1:
                     x = (pad + 34) * SS + f.getlength(text)
-                    d.rectangle((x + 4, y - 16 * SS, x + 18, y + 16 * SS), fill=(255, 184, 77))
+                    d.rectangle((x + 4, y - 16 * SS, x + 18, y + 16 * SS), fill=self.theme.get("yellow", (255, 184, 77)))
             self.cache[slot] = (key, Sprite(im, SS))
         return self.cache[slot][1]
 

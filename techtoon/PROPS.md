@@ -1,9 +1,9 @@
 # Drawn props (engine-made 2D objects)
 
-Most objects are drawn by the engine in flat 2.5D vector style, so they animate (screens change, locks close, lights blink)
+Most objects are drawn by the engine in flat 2.5D vector style, so they animate (screens change, locks close, lights blink). The opt-in `pulse2pixel` theme switches slab-like prop faces to a flatter outlined treatment
 and need no Google Flow image. Use Flow images only for things that are too complex to draw.
 
-Preview every prop: `python -m techtoon props --out props.png` (add `--theme midnight` for the dark theme).
+Preview every prop: `python -m techtoon props --out props.png` (add `--theme midnight` or `--theme pulse2pixel` for dark themes).
 
 ## Node
 

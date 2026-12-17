@@ -38,6 +38,7 @@ THEMES = {
         "terminal_error": (255, 126, 119), "terminal_success": (67, 220, 166),
         "syntax_keyword": (191, 154, 255), "syntax_string": (153, 224, 174),
         "syntax_number": (255, 198, 122), "syntax_comment": (116, 137, 169),
+        "flat_props": True, "prop_edge": (225, 235, 248),
     },
 }
 

@@ -8,7 +8,8 @@ One `story.json` becomes a 1080p30 MP4.
 - Motion follows the narration: links draw themselves, data travels with a light trail, arrival
   ripples, spotlight blurs what is not being discussed, numbers count, terminals type.
 - Nothing loops for decoration. Chapters change by zoom, whip, wipe or dissolve.
-- Themes: `porcelain` / `studio` (light paper default, clean no-captions & no-progress-bar canvas), `midnight` (dark).
+- Themes: `porcelain` / `studio` (light paper default), `midnight` (dark), and `pulse2pixel` (reference-inspired navy gradient, crisp white type, cyan/green/coral accents, terminal palette, and flat outlined props). Existing themes remain unchanged.
+- `pulse2pixel` is opt-in: set `meta.theme` to `pulse2pixel`. It does not change existing projects unless selected.
 - Audio: PulseFrame Gemini `Charon` primary voice (or offline Kokoro fallback) + `ambient` chord bed with O(N) speech ducking + chapter/beat SFX + 2-pass `-14 LUFS` mastering.
 - Watermarks: Gemini sparkle watermarks are automatically stripped (`alpha_48.b64`, 0% crop) during `fetch`.
 
@@ -23,7 +24,7 @@ Python 3.10+, FFmpeg on PATH, `pip install -r requirements.txt`.
     python -m techtoon storyboard projects/how_dns_works
     python -m techtoon render projects/how_dns_works              # about 4 min per minute of video on 2 cores
 
-New topic: `python -m techtoon new projects/<name>`, or write `story.json` with TOPIC_PROMPT.md.
+New topic: `python -m techtoon new projects/<name>`, or write `story.json` with TOPIC_PROMPT.md. Try the visual reference demo with `python -m techtoon storyboard projects/pulse2pixel_preview` and `python -m techtoon render projects/pulse2pixel_preview --draft`.
 
 ## Images
 - `fetch` needs your DeepX Chrome extension and bridge (http://127.0.0.1:8792, or `--api-url`),

@@ -21,3 +21,14 @@ jobs:
         run: python -m pip install --upgrade pip pycairo Pillow numpy opencv-python-headless
       - name: Run regression suite and end-to-end smoke test
         run: bash tools/smoke_test.sh
+      - name: Package tested framework
+        if: success()
+        run: git archive --format=zip --prefix=2d-animation-pulse2pixel-reference-style/ HEAD -o pulse2pixel-reference-style.zip
+      - name: Upload framework ZIP
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse2pixel-reference-style
+          path: pulse2pixel-reference-style.zip
+          if-no-files-found: error
+          retention-days: 14

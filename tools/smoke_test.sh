@@ -80,3 +80,12 @@ video="$(find "$project/out" -maxdepth 1 -type f -name '*_draft.mp4' -print -qui
 test -n "$video" && test -s "$video"
 ffprobe -v error -show_entries format=duration:stream=codec_type,width,height,r_frame_rate -of default=noprint_wrappers=1 "$video"
 echo "Smoke test passed: $video"
+
+# Verify the opt-in TechToon Pulse2Pixel sample through its real scene/storyboard renderer.
+(
+  cd techtoon
+  python3 -m techtoon check projects/pulse2pixel_preview
+  python3 -m techtoon storyboard projects/pulse2pixel_preview
+  test -s projects/pulse2pixel_preview/out/storyboard.png
+)
+echo "TechToon Pulse2Pixel storyboard smoke test passed."

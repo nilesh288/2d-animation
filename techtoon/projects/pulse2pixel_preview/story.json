@@ -1,0 +1,172 @@
+{
+  "meta": {
+    "title": "Pulse2Pixel Style Preview",
+    "theme": "pulse2pixel",
+    "style": "flat editorial vector illustration, crisp rounded geometric shapes, clean 2D outlines, limited navy/cyan/teal/coral palette, subtle highlights, no photorealism, no 3D bevels, no gradients inside objects, isolated transparent background",
+    "fps": 30,
+    "wpm": 145,
+    "beat_gap": 0.2,
+    "captions": false,
+    "progress_bar": false,
+    "music": "ambient",
+    "music_gain": 0.035,
+    "sfx": false,
+    "focus_style": "dim",
+    "highlight_style": "glow"
+  },
+  "assets": {},
+  "chapters": [
+    {
+      "id": "c1",
+      "kicker": "A simple command",
+      "transition": "auto",
+      "nodes": [
+        {
+          "id": "headline",
+          "type": "headline",
+          "text": "One command. Three outcomes.",
+          "y": 112,
+          "align": "center"
+        },
+        {
+          "id": "folder",
+          "type": "prop",
+          "kind": "folder",
+          "at": [
+            440,
+            650
+          ],
+          "size": 330,
+          "label": "Project files"
+        },
+        {
+          "id": "arrow",
+          "type": "link",
+          "from": "folder",
+          "to": "code",
+          "bend": -55
+        },
+        {
+          "id": "code",
+          "type": "code",
+          "at": [
+            1230,
+            650
+          ],
+          "width": 940,
+          "text": "$ ./build.sh\\nreading source files\\ncompiling modules\\n✓ build complete",
+          "speed": 32
+        }
+      ],
+      "beats": [
+        {
+          "say": "A command starts a process that reads the project files.",
+          "camera": {
+            "focus": [
+              "folder",
+              "code"
+            ],
+            "max_zoom": 1.05
+          },
+          "do": [
+            {
+              "show": "headline"
+            },
+            {
+              "show": "folder"
+            },
+            {
+              "show": "code"
+            },
+            {
+              "show": "arrow"
+            }
+          ]
+        },
+        {
+          "say": "The build tool processes the input and produces a result.",
+          "camera": {
+            "focus": [
+              "folder",
+              "code"
+            ],
+            "max_zoom": 1
+          },
+          "do": [
+            {
+              "highlight": "code",
+              "style": "glow"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "c2",
+      "kicker": "Inside the terminal",
+      "transition": "dissolve",
+      "nodes": [
+        {
+          "id": "terminal",
+          "type": "terminal",
+          "at": [
+            960,
+            610
+          ],
+          "width": 1240,
+          "rows": 8,
+          "title": "bash — ~/project",
+          "speed": 40
+        },
+        {
+          "id": "success",
+          "type": "stat",
+          "at": [
+            1500,
+            940
+          ],
+          "value": 3,
+          "suffix": " files",
+          "caption": "read by the command"
+        }
+      ],
+      "beats": [
+        {
+          "say": "The terminal shows each command and its output as it runs.",
+          "camera": {
+            "focus": [
+              "terminal"
+            ],
+            "max_zoom": 1
+          },
+          "do": [
+            {
+              "show": "terminal"
+            }
+          ]
+        },
+        {
+          "say": "The output confirms that the expected files were found.",
+          "camera": {
+            "focus": [
+              "terminal",
+              "success"
+            ],
+            "max_zoom": 1
+          },
+          "do": [
+            {
+              "run": "terminal",
+              "text": "$ ls -la\\ntotal 3\\ndrwxr-xr-x  2 user user 4096 project\\n-rw-r--r--  1 user user  820 main.py\\n-rw-r--r--  1 user user  240 build.sh\\n# command completed successfully",
+              "delay": 0.2
+            },
+            {
+              "show": "success",
+              "delay": 2.2
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -23,6 +23,22 @@ THEMES = {
                  "text": (240, 244, 255), "muted": (150, 162, 200), "panel": (28, 36, 70, 232),
                  "edge": (110, 130, 210, 140), "accent": (90, 220, 255), "accent2": (255, 184, 77),
                  "dot": (120, 140, 220), "shadow": 0.55, "light": False},
+    # Reference-inspired dark editorial theme: navy atmosphere, restrained cyan/green/coral accents.
+    "pulse2pixel": {
+        "bg0": (7, 13, 30), "bg1": (13, 24, 48),
+        "glow": [(22, 62, 104), (10, 83, 82), (65, 39, 91)],
+        "text": (246, 248, 255), "muted": (151, 169, 198),
+        "panel": (12, 24, 45, 244), "edge": (65, 91, 127, 180),
+        "accent": (54, 190, 244), "accent2": (255, 126, 119),
+        "dot": (43, 67, 103), "shadow": 0.62, "light": False,
+        "green": (67, 220, 166), "cyan": (73, 202, 247),
+        "coral": (255, 126, 119), "yellow": (255, 198, 92),
+        "terminal_bg": (8, 16, 32), "terminal_text": (202, 216, 237),
+        "terminal_muted": (116, 137, 169), "terminal_prompt": (76, 204, 248),
+        "terminal_error": (255, 126, 119), "terminal_success": (67, 220, 166),
+        "syntax_keyword": (191, 154, 255), "syntax_string": (153, 224, 174),
+        "syntax_number": (255, 198, 122), "syntax_comment": (116, 137, 169),
+    },
 }
 
 FONTS = {
